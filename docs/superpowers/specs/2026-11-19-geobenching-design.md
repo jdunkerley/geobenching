@@ -103,9 +103,10 @@ Admins are created by setting `role = 'admin'` directly in D1; there is no UI fo
 | `/auth/google`, `/auth/google/callback`, `/auth/logout` | public | OAuth flow |
 | `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, capped at 2,000 features, `Cache-Control: public, max-age=60` |
 | `POST /api/benches` | signed in | Upload (multipart: `main`, `thumb`, `lat`, `lng`, `note`) |
-| `DELETE /api/benches/:id` | owner or admin | Delete bench and its photos |
 | `POST /api/benches/:id/report` | signed in | Report a bench |
 | `GET /photos/:key/:size` | see below | Serve a photo from R2 |
+
+Deleting a bench (owner or admin) and all admin operations are SvelteKit form actions on `/me` and `/admin`, which get the framework's cross-site request check.
 
 ## Upload flow
 
@@ -173,7 +174,7 @@ The Workers AI implementation sends the image to a vision model with a prompt as
 ## Testing
 
 - **Unit (Vitest):** JPEG sanitiser against fixtures (clean JPEG, JPEG with EXIF GPS, PNG renamed to `.jpg`, truncated file, JPEG with trailing bytes, oversized dimensions); verdict-to-status mapping; bounding-box query construction; rate limiter.
-- **Integration (Vitest with `@cloudflare/vitest-pool-workers`):** API routes against local D1 and R2 with the fake moderator: upload happy path, each rejection path, photo access rules for pending versus published, report threshold, account deletion cascade.
+- **Integration (Vitest with `@cloudflare/vitest-plugin`):** the server modules behind the routes, run in the Workers runtime against local D1 and R2 with the fake moderator. Route files only parse input and delegate. upload happy path, each rejection path, photo access rules for pending versus published, report threshold, account deletion cascade.
 - **Manual:** sign-in and the full upload flow on a real phone (iOS Safari and Android Chrome), since camera capture and geolocation cannot be covered well by automated tests.
 
 ## Out of scope for v1
