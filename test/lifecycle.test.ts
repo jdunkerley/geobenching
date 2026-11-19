@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createSession, validateSession } from '../app/.server/auth/session';
 import { getBench, listByUser } from '../app/.server/benches';
 import { approveBench, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
@@ -20,6 +20,26 @@ async function upload(owner: User, verdict = CLEAN) {
 	return (await getBench(env.DB, result.benchId))!;
 }
 
+function failingBucket(): R2Bucket {
+	return new Proxy(env.PHOTOS, {
+		get(target, prop) {
+			if (prop === 'delete') return () => Promise.reject(new Error('r2 down'));
+			const value = Reflect.get(target, prop);
+			return typeof value === 'function' ? value.bind(target) : value;
+		}
+	});
+}
+
+async function withQuietErrors(fn: () => Promise<void>) {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		await fn();
+		expect(spy).toHaveBeenCalled();
+	} finally {
+		spy.mockRestore();
+	}
+}
+
 describe('lifecycle', () => {
 	it('lets the owner or an admin remove a bench and its photos, but nobody else', async () => {
 		const owner = await makeUser();
@@ -36,6 +56,7 @@ describe('lifecycle', () => {
 		expect(await getPhoto(env.PHOTOS, a.photoKey, 'main')).toBeNull();
 
 		expect(await removeBench(env.DB, env.PHOTOS, b.id, admin)).toBe(true);
+		expect(await getPhoto(env.PHOTOS, b.photoKey, 'main')).toBeNull();
 		expect(await removeBench(env.DB, env.PHOTOS, 'missing', admin)).toBe(false);
 	});
 
@@ -86,5 +107,61 @@ describe('lifecycle', () => {
 		expect(reports!.n).toBe(0);
 		const user = await env.DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(owner.id).first();
 		expect(user).toBeNull();
+	});
+
+	it('only approves benches that are pending', async () => {
+		const owner = await makeUser();
+		const rejected = await upload(owner);
+		await rejectBench(env.DB, env.PHOTOS, rejected.id);
+		await approveBench(env.DB, rejected.id);
+		expect((await getBench(env.DB, rejected.id))!.status).toBe('rejected');
+
+		const live = await upload(owner);
+		await approveBench(env.DB, live.id);
+		expect((await getBench(env.DB, live.id))!.status).toBe('published');
+		await reportBench(env.DB, live.id, await makeUser(), 'a');
+		await approveBench(env.DB, live.id);
+		const reports = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(live.id).first<{ n: number }>();
+		expect(reports!.n).toBe(1);
+	});
+
+	it('keeps the database change when the photo delete fails', async () => {
+		await withQuietErrors(async () => {
+			const bench = await upload(await makeUser(), { ...CLEAN, isBench: false });
+			await rejectBench(env.DB, failingBucket(), bench.id);
+			expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
+		});
+		await withQuietErrors(async () => {
+			const owner = await makeUser();
+			const bench = await upload(owner);
+			expect(await removeBench(env.DB, failingBucket(), bench.id, owner)).toBe(true);
+			expect(await getBench(env.DB, bench.id)).toBeNull();
+		});
+		await withQuietErrors(async () => {
+			const owner = await makeUser();
+			const bench = await upload(owner);
+			await banUser(env.DB, failingBucket(), owner.id);
+			expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
+		});
+		await withQuietErrors(async () => {
+			const owner = await makeUser();
+			const bench = await upload(owner);
+			await deleteAccount(env.DB, failingBucket(), owner.id);
+			expect(await getBench(env.DB, bench.id)).toBeNull();
+		});
+	});
+
+	it('does not ban admins and leaves other users benches alone', async () => {
+		const admin = await makeUser({ role: 'admin' });
+		const adminBench = await upload(admin);
+		await banUser(env.DB, env.PHOTOS, admin.id);
+		expect((await getBench(env.DB, adminBench.id))!.status).not.toBe('rejected');
+		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(admin.id).first<{ banned: number }>();
+		expect(row!.banned).toBe(0);
+
+		const other = await upload(await makeUser());
+		await banUser(env.DB, env.PHOTOS, (await makeUser()).id);
+		expect((await getBench(env.DB, other.id))!.status).not.toBe('rejected');
+		expect(await getPhoto(env.PHOTOS, other.photoKey, 'main')).not.toBeNull();
 	});
 });

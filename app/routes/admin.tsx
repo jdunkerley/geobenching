@@ -1,5 +1,6 @@
 import { CheckIcon, CircleCheckIcon, EllipsisIcon, FlagIcon, ShieldAlertIcon, UserXIcon, XIcon } from "lucide-react";
 import { useFetcher } from "react-router";
+import { getBench } from "~/.server/benches";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
 import { approveBench, banUser, rejectBench } from "~/.server/lifecycle";
 import { listQueue, type QueueItem } from "~/.server/reports";
@@ -30,7 +31,6 @@ export async function action({ request, context }: Route.ActionArgs) {
     return typeof value === "string" && value ? value : null;
   };
   const benchId = text("benchId");
-  const userId = text("userId");
 
   switch (text("intent")) {
     case "approve":
@@ -41,19 +41,22 @@ export async function action({ request, context }: Route.ActionArgs) {
       if (!benchId) break;
       await rejectBench(env.DB, env.PHOTOS, benchId);
       return { ok: true };
-    case "ban":
-      if (!userId || userId === admin.id) break;
-      await banUser(env.DB, env.PHOTOS, userId);
+    case "ban": {
+      const bench = benchId ? await getBench(env.DB, benchId) : null;
+      if (!bench || bench.userId === admin.id) break;
+      await banUser(env.DB, env.PHOTOS, bench.userId);
       return { ok: true };
+    }
   }
   return Response.json({ message: "That action could not be carried out." }, { status: 400 });
 }
 
 function QueueCard({ item }: { item: QueueItem }) {
   const fetcher = useFetcher();
+  const message = (fetcher.data as { message?: string } | undefined)?.message;
   const busy = fetcher.state !== "idle";
   const send = (intent: "approve" | "reject" | "ban") =>
-    fetcher.submit({ intent, benchId: item.id, userId: item.ownerId }, { method: "post" });
+    fetcher.submit({ intent, benchId: item.id }, { method: "post" });
 
   return (
     <Card>
@@ -99,6 +102,7 @@ function QueueCard({ item }: { item: QueueItem }) {
           </Alert>
         )}
       </CardPanel>
+      {message && <p className="text-destructive-foreground text-sm">{message}</p>}
       <CardFooter className="grid grid-cols-2 gap-2">
         <Button variant="destructive-outline" disabled={busy} onClick={() => send("reject")}>
           <XIcon />
