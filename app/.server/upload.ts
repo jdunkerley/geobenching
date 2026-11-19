@@ -1,6 +1,6 @@
 import { insertBench, setBenchStatus } from './benches';
 import { sanitiseJpeg } from './jpeg';
-import { decide } from './moderation/decide';
+import { combineVerdicts, decide } from './moderation/decide';
 import { deletePhotos, putPhoto } from './photos';
 import { checkUploadLimit } from './ratelimit';
 import type { BenchStatus, Moderator, User } from './types';
@@ -65,22 +65,40 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	try {
 		await putPhoto(deps.bucket, photoKey, 'main', main.bytes);
 		await putPhoto(deps.bucket, photoKey, 'thumb', thumb.bytes);
-	} catch {
-		await deletePhotos(deps.bucket, photoKey).catch(() => {});
+	} catch (error) {
+		console.error('Could not save photos', error);
+		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
 		return { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
 	}
 
-	await insertBench(deps.db, { id: benchId, userId: user.id, lat: input.lat, lng: input.lng, note, photoKey, now });
+	try {
+		await insertBench(deps.db, { id: benchId, userId: user.id, lat: input.lat, lng: input.lng, note, photoKey, now });
+	} catch (error) {
+		console.error('Could not insert bench', error);
+		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
+		return { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
+	}
 
 	let outcome: { status: BenchStatus; reason: string | null };
 	try {
-		outcome = decide(await deps.moderator.moderate(main.bytes));
-	} catch {
+		const [mainVerdict, thumbVerdict] = await Promise.all([
+			deps.moderator.moderate(main.bytes),
+			deps.moderator.moderate(thumb.bytes)
+		]);
+		outcome = decide(combineVerdicts(mainVerdict, thumbVerdict));
+	} catch (error) {
+		console.error('Moderation failed', error);
 		outcome = { status: 'pending', reason: 'The automated check was unavailable, so it is waiting for review.' };
 	}
 
-	if (outcome.status === 'rejected') await deletePhotos(deps.bucket, photoKey);
 	await setBenchStatus(deps.db, benchId, outcome.status, outcome.reason);
+	if (outcome.status === 'rejected') {
+		try {
+			await deletePhotos(deps.bucket, photoKey);
+		} catch (error) {
+			console.error('Could not delete rejected photos', error);
+		}
+	}
 
 	return { kind: 'created', benchId, status: outcome.status, message: outcome.reason ?? MESSAGES[outcome.status] };
 }
