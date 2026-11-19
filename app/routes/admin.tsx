@@ -61,9 +61,19 @@ function QueueCard({ item }: { item: QueueItem }) {
   return (
     <Card>
       <CardPanel className="flex flex-col gap-3">
-        <a href={`/photos/${item.photoKey}/main`} target="_blank" rel="noopener">
-          <img src={`/photos/${item.photoKey}/main`} alt="Submitted bench" className="aspect-4/3 w-full rounded-xl object-cover" />
-        </a>
+        <div className="relative">
+          <a href={`/photos/${item.photoKey}/main`} target="_blank" rel="noopener">
+            <img src={`/photos/${item.photoKey}/main`} alt="Submitted bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+          </a>
+          {/* The thumbnail is a separate upload and is published too, so it must be reviewed as well. */}
+          <a href={`/photos/${item.photoKey}/thumb`} target="_blank" rel="noopener" className="absolute bottom-2 left-2">
+            <img
+              src={`/photos/${item.photoKey}/thumb`}
+              alt="Thumbnail as it will be published"
+              className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
+            />
+          </a>
+        </div>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="font-medium">{item.note ?? "No note"}</p>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBbox, parseNumber } from '../app/.server/input';
+import { isSameOrigin, parseBbox, parseNumber } from '../app/.server/input';
 
 describe('parseNumber', () => {
 	it('rejects missing, empty, whitespace, non-numeric and infinite values', () => {
@@ -11,6 +11,28 @@ describe('parseNumber', () => {
 		expect(parseNumber('0')).toBe(0);
 		expect(parseNumber(' 51.5 ')).toBe(51.5);
 		expect(parseNumber('-1.25')).toBe(-1.25);
+	});
+});
+
+describe('isSameOrigin', () => {
+	const url = 'https://benches.example/api/benches';
+	it('accepts a matching origin', () => {
+		expect(isSameOrigin('https://benches.example', url)).toBe(true);
+	});
+	it('rejects a missing header and the literal null origin', () => {
+		expect(isSameOrigin(null, url)).toBe(false);
+		expect(isSameOrigin('null', url)).toBe(false);
+	});
+	it('rejects a different port, scheme or host', () => {
+		expect(isSameOrigin('https://benches.example:8443', url)).toBe(false);
+		expect(isSameOrigin('http://benches.example', url)).toBe(false);
+		expect(isSameOrigin('https://evil.example', url)).toBe(false);
+		expect(isSameOrigin('https://benches.example.evil.example', url)).toBe(false);
+	});
+	it('rejects malformed origin values', () => {
+		for (const value of ['', 'benches.example', 'https://', 'https://benches.example/', ' https://benches.example']) {
+			expect(isSameOrigin(value, url)).toBe(false);
+		}
 	});
 });
 

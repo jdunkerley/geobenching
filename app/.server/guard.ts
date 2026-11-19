@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { redirect, type RouterContextProvider } from 'react-router';
 import { userContext } from './context';
+import { isSameOrigin } from './input';
 import type { User } from './types';
 
 export type AppEnv = Env & {
@@ -42,7 +43,7 @@ export function requireAdmin(context: Context): User {
 }
 
 export function requireSameOrigin(request: Request): void {
-	if (request.headers.get('origin') !== new URL(request.url).origin) {
+	if (!isSameOrigin(request.headers.get('origin'), request.url)) {
 		throw deny(403, 'Cross-site request blocked.');
 	}
 }

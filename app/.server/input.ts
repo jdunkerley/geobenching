@@ -11,6 +11,16 @@ export function parseNumber(value: unknown): number | null {
 	return Number.isFinite(n) ? n : null;
 }
 
+/** The CSRF check: the browser's Origin header must be exactly the origin the request was sent to. */
+export function isSameOrigin(originHeader: string | null, requestUrl: string): boolean {
+	if (originHeader === null || originHeader === 'null') return false;
+	try {
+		return originHeader === new URL(requestUrl).origin;
+	} catch {
+		return false;
+	}
+}
+
 export function parseBbox(raw: string | null): Bbox | null {
 	if (raw === null) return null;
 	const parts = raw.split(',').map(parseNumber);

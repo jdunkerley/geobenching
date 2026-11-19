@@ -21,13 +21,19 @@ export async function reportBench(
 		.run();
 	if (insert.meta.changes === 0) return 'already_reported';
 
-	const count = await db.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(benchId).first<{ n: number }>();
-	if ((count?.n ?? 0) >= REPORT_THRESHOLD) {
-		await db
-			.prepare("UPDATE benches SET status = 'pending', moderation_reason = 'Reported by users.' WHERE id = ? AND status = 'published'")
-			.bind(benchId)
+	const takeDown = (reason: string) =>
+		db
+			.prepare("UPDATE benches SET status = 'pending', moderation_reason = ? WHERE id = ? AND status = 'published'")
+			.bind(reason, benchId)
 			.run();
+
+	// An admin's report is the takedown route for a published bench: it goes back to the queue at once.
+	if (user.role === 'admin') {
+		await takeDown('Taken down by an admin.');
+		return 'reported';
 	}
+	const count = await db.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(benchId).first<{ n: number }>();
+	if ((count?.n ?? 0) >= REPORT_THRESHOLD) await takeDown('Reported by users.');
 	return 'reported';
 }
 

@@ -23,6 +23,15 @@ describe('reportBench', () => {
 		expect(bench.moderationReason).toBe('Reported by users.');
 	});
 
+	it('takes a bench down at once when an admin reports it', async () => {
+		const { id } = await published();
+		expect(await reportBench(env.DB, id, await makeUser({ role: 'admin' }), 'Takedown')).toBe('reported');
+		const bench = (await getBench(env.DB, id))!;
+		expect(bench.status).toBe('pending');
+		expect(bench.moderationReason).toBe('Taken down by an admin.');
+		expect((await listQueue(env.DB)).find((q) => q.id === id)?.reportReasons).toEqual(['Takedown']);
+	});
+
 	it('counts each user once', async () => {
 		const { id } = await published();
 		const reporter = await makeUser();
