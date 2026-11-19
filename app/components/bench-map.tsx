@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { GeoJSONSource, Map as MlMap, StyleSpecification } from "maplibre-gl";
+import { type Box, contains, formatBox, paddedBox, visibleBox } from "~/lib/bbox";
 import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
 
 export interface BenchSummary {
@@ -19,6 +20,8 @@ const BLANK_STYLE: StyleSpecification = {
   layers: [{ id: "background", type: "background", paint: { "background-color": "#e9ecef" } }],
 };
 const EMPTY = { type: "FeatureCollection" as const, features: [] };
+/** The most benches `/api/benches` returns for one box. */
+const MAX_FEATURES = 2000;
 const selectedFilter = (id: string | null) => ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
 
 export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; onSelect: (bench: BenchSummary) => void }) {
@@ -61,22 +64,25 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
         m.setStyle(BLANK_STYLE);
       });
 
+      // The last box loaded and how many benches it held. A view inside it needs no new request,
+      // unless the response was cut off at the server's limit.
+      let loaded: { box: Box; count: number } | null = null;
+
       const refresh = async () => {
         const b = m.getBounds();
-        const south = Math.max(-90, b.getSouth());
-        const north = Math.min(90, b.getNorth());
-        const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
-        const wholeWorld = b.getEast() - b.getWest() >= 360;
-        const bbox = wholeWorld ? [-180, south, 180, north] : [wrap(b.getWest()), south, wrap(b.getEast()), north];
+        const bounds = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+        if (loaded && loaded.count < MAX_FEATURES && contains(loaded.box, visibleBox(bounds))) return;
+        const box = paddedBox(bounds);
         inflight?.abort();
         const controller = new AbortController();
         inflight = controller;
         try {
-          const res = await fetch(`/api/benches?bbox=${bbox.map((n) => n.toFixed(4)).join(",")}`, { signal: controller.signal });
+          const res = await fetch(`/api/benches?bbox=${formatBox(box)}`, { signal: controller.signal });
           if (!res.ok) return;
-          const data = await res.json();
+          const data: { features?: unknown } = await res.json();
           if (cancelled || controller.signal.aborted) return;
           (m.getSource("benches") as GeoJSONSource | undefined)?.setData(data);
+          loaded = { box, count: Array.isArray(data?.features) ? data.features.length : MAX_FEATURES };
         } catch {
           // Aborted, offline or malformed: keep showing the benches already on the map.
         }
@@ -104,6 +110,8 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
           id: "bench", type: "circle", source: "benches", filter: ["!", ["has", "point_count"]],
           paint: { "circle-color": GREEN, "circle-radius": 11, "circle-stroke-width": 3, "circle-stroke-color": "#ffffff" },
         });
+        // A new style starts with an empty source, so whatever was loaded before is gone.
+        loaded = null;
         refresh();
       });
 
