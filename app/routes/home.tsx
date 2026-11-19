@@ -1,5 +1,5 @@
 import { CameraIcon, FlagIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { AppHeader } from "~/components/app-header";
 import { BenchMap, type BenchSummary } from "~/components/bench-map";
@@ -20,8 +20,10 @@ export default function Home() {
   const [selected, setSelected] = useState<BenchSummary | null>(null);
   const [report, setReport] = useState<ReportState>("closed");
   const [reason, setReason] = useState("");
+  const selectedIdRef = useRef<string | null>(null);
 
   function select(bench: BenchSummary | null) {
+    selectedIdRef.current = bench?.id ?? null;
     setReport("closed");
     setReason("");
     setSelected(bench);
@@ -29,12 +31,14 @@ export default function Home() {
 
   async function sendReport() {
     if (!selected || !reason.trim()) return;
+    const id = selected.id;
     setReport("sending");
-    const res = await fetch(`/api/benches/${selected.id}/report`, {
+    const res = await fetch(`/api/benches/${id}/report`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ reason }),
     }).catch(() => null);
+    if (selectedIdRef.current !== id) return;
     setReport(res?.ok ? "sent" : "failed");
   }
 
@@ -90,12 +94,13 @@ export default function Home() {
                         value={reason}
                         maxLength={280}
                         rows={2}
+                        disabled={report === "sending"}
                         placeholder="What is wrong with this bench?"
                         onChange={(event) => setReason(event.target.value)}
                       />
                       {report === "failed" && <p className="text-destructive-foreground text-sm">The report could not be sent. Please try again.</p>}
                       <div className="flex justify-end gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => setReport("closed")}>
+                        <Button variant="ghost" size="sm" disabled={report === "sending"} onClick={() => setReport("closed")}>
                           Cancel
                         </Button>
                         <Button size="sm" disabled={!reason.trim() || report === "sending"} onClick={sendReport}>

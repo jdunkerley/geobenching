@@ -33,6 +33,7 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
   useEffect(() => {
     let cancelled = false;
     let map: MlMap | undefined;
+    let inflight: AbortController | undefined;
 
     (async () => {
       const lib = await loadMapLibre();
@@ -53,9 +54,11 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
       let styleReady = false;
       let failed = false;
       m.on("error", () => {
+        // Tile-level errors after the style has loaded are ignored; only a missing style is a base-map failure.
+        if (styleReady) return;
         failed = true;
         setBaseMapFailed(true);
-        if (!styleReady) m.setStyle(BLANK_STYLE);
+        m.setStyle(BLANK_STYLE);
       });
 
       const refresh = async () => {
@@ -65,9 +68,18 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
         const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
         const wholeWorld = b.getEast() - b.getWest() >= 360;
         const bbox = wholeWorld ? [-180, south, 180, north] : [wrap(b.getWest()), south, wrap(b.getEast()), north];
-        const res = await fetch(`/api/benches?bbox=${bbox.map((n) => n.toFixed(4)).join(",")}`).catch(() => null);
-        if (!res?.ok || cancelled) return;
-        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(await res.json());
+        inflight?.abort();
+        const controller = new AbortController();
+        inflight = controller;
+        try {
+          const res = await fetch(`/api/benches?bbox=${bbox.map((n) => n.toFixed(4)).join(",")}`, { signal: controller.signal });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (cancelled || controller.signal.aborted) return;
+          (m.getSource("benches") as GeoJSONSource | undefined)?.setData(data);
+        } catch {
+          // Aborted, offline or malformed: keep showing the benches already on the map.
+        }
       };
 
       m.on("style.load", () => {
@@ -100,9 +112,13 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
       m.on("click", "clusters", async (event) => {
         const feature = event.features?.[0];
         if (!feature) return;
-        const source = m.getSource("benches") as GeoJSONSource;
-        const zoom = await source.getClusterExpansionZoom(feature.properties.cluster_id);
-        m.easeTo({ center: (feature.geometry as { coordinates: number[] }).coordinates as [number, number], zoom });
+        try {
+          const source = m.getSource("benches") as GeoJSONSource;
+          const zoom = await source.getClusterExpansionZoom(feature.properties.cluster_id);
+          m.easeTo({ center: (feature.geometry as { coordinates: number[] }).coordinates as [number, number], zoom });
+        } catch {
+          // The map was removed or the cluster no longer exists; nothing to zoom to.
+        }
       });
 
       m.on("click", "bench", (event) => {
@@ -125,6 +141,7 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
 
     return () => {
       cancelled = true;
+      inflight?.abort();
       map?.remove();
       mapRef.current = null;
     };
