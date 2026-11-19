@@ -2,27 +2,6 @@
 
 export type BenchStatus = "published" | "pending" | "rejected";
 
-export interface MockBench {
-  id: string;
-  lat: number;
-  lng: number;
-  note: string | null;
-  displayName: string;
-  added: string; // YYYY-MM
-  hue: number; // drives the placeholder photo colour
-}
-
-export const benches: MockBench[] = [
-  { id: "b1", lat: 51.5079, lng: -0.1657, note: "Looks over the Serpentine. Best at sunrise.", displayName: "Ada", added: "2026-11", hue: 150 },
-  { id: "b2", lat: 51.5033, lng: -0.1195, note: "Right by the river, good for people-watching.", displayName: "Grace", added: "2026-10", hue: 205 },
-  { id: "b3", lat: 51.5313, lng: -0.157, note: "Quiet corner of Regent's Park.", displayName: "Ada", added: "2026-10", hue: 95 },
-  { id: "b4", lat: 51.5609, lng: -0.1633, note: "Parliament Hill. The whole skyline.", displayName: "Tom", added: "2026-09", hue: 30 },
-  { id: "b5", lat: 51.4769, lng: -0.0005, note: null, displayName: "Grace", added: "2026-09", hue: 265 },
-  { id: "b6", lat: 51.5136, lng: -0.0984, note: "Memorial bench behind St Paul's.", displayName: "Priya", added: "2026-08", hue: 340 },
-  { id: "b7", lat: 51.4826, lng: -0.1653, note: "Battersea Park, by the boating lake.", displayName: "Tom", added: "2026-08", hue: 175 },
-  { id: "b8", lat: 51.5416, lng: -0.0586, note: "Canal-side, watch for cyclists.", displayName: "Priya", added: "2026-07", hue: 60 },
-];
-
 export interface MyBench {
   id: string;
   note: string | null;
@@ -38,8 +17,3 @@ export const myBenches: MyBench[] = [
   { id: "m3", note: "Quiet corner of Regent's Park.", status: "published", reason: null, added: "2026-10-30", hue: 95 },
   { id: "m4", note: null, status: "rejected", reason: "The photo appears to contain inappropriate content.", added: "2026-10-12", hue: 0 },
 ];
-
-export function formatMonth(added: string): string {
-  const [year, month] = added.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-}
