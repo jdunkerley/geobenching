@@ -8,4 +8,6 @@ export default [
   route("auth/google", "routes/auth.google.ts"),
   route("auth/google/callback", "routes/auth.google.callback.ts"),
   route("auth/logout", "routes/auth.logout.ts"),
+  route("api/benches", "routes/api.benches.ts"),
+  route("photos/:key/:size", "routes/photos.ts"),
 ] satisfies RouteConfig;
