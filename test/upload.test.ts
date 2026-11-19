@@ -1,0 +1,112 @@
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { getBench } from '../app/.server/benches';
+import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { getPhoto } from '../app/.server/photos';
+import { UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { createBench, type UploadInput } from '../app/.server/upload';
+import { buildJpeg, makeUser } from './helpers';
+
+const input = (over: Partial<UploadInput> = {}): UploadInput => ({
+	main: buildJpeg({ width: 1600, height: 1200, exif: true }),
+	thumb: buildJpeg({ width: 400, height: 300 }),
+	lat: 51.5,
+	lng: -0.1,
+	note: '  Lovely spot  ',
+	...over
+});
+const deps = (moderator = new FakeModerator(CLEAN)) => ({ db: env.DB, bucket: env.PHOTOS, moderator });
+
+describe('createBench', () => {
+	it('publishes a clean photo and stores sanitised images', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('published');
+
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench).toMatchObject({ userId: user.id, status: 'published', note: 'Lovely spot', lat: 51.5, lng: -0.1 });
+		const main = await getPhoto(env.PHOTOS, bench.photoKey, 'main');
+		const stored = new TextDecoder('latin1').decode(await main!.arrayBuffer());
+		expect(stored).not.toContain('Exif');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).not.toBeNull();
+	});
+
+	it('rejects an unsafe photo and deletes its files', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(new FakeModerator({ ...CLEAN, unsafe: true })), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('rejected');
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench.status).toBe('rejected');
+		expect(bench.moderationReason).toBeTruthy();
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).toBeNull();
+	});
+
+	it('holds a photo that is not a bench', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(new FakeModerator({ ...CLEAN, isBench: false })), user, input());
+		expect(result).toMatchObject({ kind: 'created', status: 'pending' });
+	});
+
+	it('holds the photo when moderation fails, and never publishes', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(new FakeModerator(new Error('AI down'))), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('pending');
+		expect((await getBench(env.DB, result.benchId))!.status).toBe('pending');
+	});
+
+	it('rejects invalid input without calling the moderator or creating a row', async () => {
+		const user = await makeUser();
+		const cases: Array<Partial<UploadInput>> = [
+			{ main: new Uint8Array([1, 2, 3, 4]) },
+			{ main: buildJpeg({ pad: 1_500_001 }) },
+			{ thumb: buildJpeg({ pad: 150_001 }) },
+			{ main: buildJpeg({ width: 1601, height: 100 }) },
+			{ thumb: buildJpeg({ width: 401, height: 100 }) },
+			{ lat: 91 },
+			{ lng: -181 },
+			{ lat: Number.NaN },
+			{ note: 'x'.repeat(281) }
+		];
+		for (const over of cases) {
+			const moderator = new FakeModerator(CLEAN);
+			const result = await createBench(deps(moderator), user, input(over));
+			expect(result).toMatchObject({ kind: 'error', httpStatus: 400 });
+			expect(moderator.calls).toBe(0);
+		}
+		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
+		expect(count!.n).toBe(0);
+	});
+
+	it('stores an empty note as null', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(), user, input({ note: '   ' }));
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect((await getBench(env.DB, result.benchId))!.note).toBeNull();
+	});
+
+	it('returns 429 with a reset time at the daily limit', async () => {
+		const user = await makeUser();
+		for (let i = 0; i < UPLOADS_PER_DAY; i++) {
+			expect((await createBench(deps(), user, input())).kind).toBe('created');
+		}
+		const result = await createBench(deps(), user, input());
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 429 });
+		expect((result as { resetAt?: number }).resetAt).toBeGreaterThan(Date.now());
+	});
+
+	it('returns 500 and creates no row when storage fails', async () => {
+		const user = await makeUser();
+		const brokenBucket = {
+			put: async () => { throw new Error('R2 down'); },
+			delete: async () => {}
+		} as unknown as R2Bucket;
+		const result = await createBench({ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN) }, user, input());
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
+		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
+		expect(count!.n).toBe(0);
+	});
+});
