@@ -1,0 +1,71 @@
+import { useEffect, useRef } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type { Map as MlMap, Marker } from "maplibre-gl";
+import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
+
+type Position = { lat: number; lng: number };
+
+/** A small map with one draggable pin. Tap the map or drag the pin to choose a location. */
+export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinChange: (pin: Position) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const libRef = useRef<typeof import("maplibre-gl") | null>(null);
+  const markerRef = useRef<Marker | null>(null);
+  const onPinChangeRef = useRef(onPinChange);
+  const pinRef = useRef(pin);
+  onPinChangeRef.current = onPinChange;
+  pinRef.current = pin;
+
+  function place(at: Position) {
+    const map = mapRef.current;
+    const lib = libRef.current;
+    if (!map || !lib) return;
+    if (!markerRef.current) {
+      const marker = new lib.Marker({ draggable: true, color: "var(--primary)" }).setLngLat([at.lng, at.lat]).addTo(map);
+      marker.on("dragend", () => {
+        const moved = marker.getLngLat();
+        onPinChangeRef.current({ lat: moved.lat, lng: moved.lng });
+      });
+      markerRef.current = marker;
+    } else {
+      markerRef.current.setLngLat([at.lng, at.lat]);
+    }
+    map.easeTo({ center: [at.lng, at.lat], zoom: Math.max(map.getZoom(), 15.5) });
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const lib = await loadMapLibre();
+      if (cancelled || !containerRef.current) return;
+      libRef.current = lib;
+      const start = pinRef.current;
+      const map = new lib.Map({
+        container: containerRef.current,
+        style: STYLE_URL,
+        center: start ? [start.lng, start.lat] : [-2, 54],
+        zoom: start ? 15.5 : 5,
+        attributionControl: { compact: true },
+      });
+      mapRef.current = map;
+      collapseAttribution(map);
+      map.on("click", (event) => onPinChangeRef.current({ lat: event.lngLat.lat, lng: event.lngLat.lng }));
+      if (pinRef.current) place(pinRef.current);
+    })();
+    return () => {
+      cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
+      markerRef.current = null;
+    };
+    // The map is created once; later pin changes are handled by the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (pin) place(pin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin?.lat, pin?.lng]);
+
+  return <div ref={containerRef} className="size-full" />;
+}

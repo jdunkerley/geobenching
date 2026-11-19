@@ -1,23 +1,31 @@
-import { CameraIcon, CircleCheckIcon, CircleXIcon, ClockIcon, HourglassIcon, InfoIcon, MapPinIcon, RefreshCwIcon } from "lucide-react";
-import { useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { CameraIcon, CircleAlertIcon, CircleCheckIcon, CircleXIcon, ClockIcon, HourglassIcon, InfoIcon, MapPinIcon, RefreshCwIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { requireSignedIn } from "~/.server/guard";
 import { AppHeader } from "~/components/app-header";
-import { BenchPhoto } from "~/components/bench-photo";
-import { MapView } from "~/components/map-view";
+import { PinPicker } from "~/components/pin-picker";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Textarea } from "~/components/ui/textarea";
+import { prepareImages, readGps } from "~/lib/image";
+import type { Route } from "./+types/add";
 
 export function meta() {
   return [{ title: "Add a bench · GeoBenching" }];
 }
 
-type Outcome = "published" | "pending" | "rejected" | "limit";
+export function loader({ context }: Route.LoaderArgs) {
+  requireSignedIn(context);
+  return null;
+}
 
-const OUTCOMES: Record<Outcome, { icon: React.ReactNode; title: string; description: string; tone: string }> = {
+type OutcomeKind = "published" | "pending" | "rejected" | "limit";
+type Position = { lat: number; lng: number };
+
+const OUTCOMES: Record<OutcomeKind, { icon: React.ReactNode; title: string; description: string; tone: string }> = {
   published: {
     icon: <CircleCheckIcon />,
     title: "Your bench is on the map",
@@ -27,55 +35,101 @@ const OUTCOMES: Record<Outcome, { icon: React.ReactNode; title: string; descript
   pending: {
     icon: <ClockIcon />,
     title: "Waiting for review",
-    description: "The photo may show people or number plates, so a moderator will take a look before it appears on the map.",
+    description: "A moderator will take a look before it appears on the map.",
     tone: "bg-warning/10 text-warning-foreground",
   },
   rejected: {
     icon: <CircleXIcon />,
     title: "Photo not accepted",
-    description: "The photo appears to contain inappropriate content, so it has been removed.",
+    description: "The photo has been removed.",
     tone: "bg-destructive/10 text-destructive-foreground",
   },
   limit: {
     icon: <HourglassIcon />,
     title: "Daily limit reached",
-    description: "You can add 20 benches a day. You can upload again after 09:14 tomorrow.",
+    description: "You can add 20 benches a day.",
     tone: "bg-muted text-muted-foreground",
   },
 };
 
 const NOTE_LIMIT = 280;
+const LOCATION_SOURCE = { photo: "From your photo", device: "From your device" } as const;
+
+function devicePosition(): Promise<Position | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  });
+}
 
 export default function Add() {
-  // Mockup only: ?state=ready|published|pending|rejected|limit jumps straight to a state.
-  const [params] = useSearchParams();
-  const initial = params.get("state");
   const fileInput = useRef<HTMLInputElement>(null);
 
+  const [file, setFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [hasPhoto, setHasPhoto] = useState(initial === "ready");
-  const [pin, setPin] = useState({ lat: 51.5079, lng: -0.1657 });
+  const [pin, setPin] = useState<Position | null>(null);
+  const [source, setSource] = useState<keyof typeof LOCATION_SOURCE | "manual" | null>(null);
+  const [locating, setLocating] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome | null>(initial && initial in OUTCOMES ? (initial as Outcome) : null);
+  const [error, setError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string | null } | null>(null);
 
-  function onPick(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setPhotoUrl(URL.createObjectURL(file));
-    setHasPhoto(true);
+  useEffect(() => () => void (photoUrl && URL.revokeObjectURL(photoUrl)), [photoUrl]);
+
+  async function onPick(event: React.ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0];
+    if (!picked) return;
+    setFile(picked);
+    setPhotoUrl(URL.createObjectURL(picked));
+    setError(null);
+    setLocating(true);
+    const fromPhoto = await readGps(picked);
+    const found = fromPhoto ?? (await devicePosition());
+    setLocating(false);
+    if (found) {
+      setPin(found);
+      setSource(fromPhoto ? "photo" : "device");
+    }
   }
 
-  function submit() {
+  async function submit() {
+    if (!file || !pin) return;
     setBusy(true);
-    setTimeout(() => {
+    setError(null);
+    try {
+      const { main, thumb } = await prepareImages(file);
+      const form = new FormData();
+      form.set("main", main, "main.jpg");
+      form.set("thumb", thumb, "thumb.jpg");
+      form.set("lat", String(pin.lat));
+      form.set("lng", String(pin.lng));
+      form.set("note", note);
+      const res = await fetch("/api/benches", { method: "POST", body: form });
+      const body = (await res.json().catch(() => ({}))) as { message?: string; status?: "published" | "pending" | "rejected"; resetAt?: number };
+      if (res.ok && body.status) {
+        setOutcome({ kind: body.status, detail: body.status === "published" ? null : (body.message ?? null) });
+      } else if (res.status === 429) {
+        const when = body.resetAt
+          ? new Date(body.resetAt).toLocaleString("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit" })
+          : null;
+        setOutcome({ kind: "limit", detail: when ? `You can add 20 benches a day. You can upload again after ${when}.` : null });
+      } else {
+        setError(body.message ?? "Something went wrong. Please try again.");
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
+    } finally {
       setBusy(false);
-      setOutcome("published");
-    }, 1400);
+    }
   }
 
   if (outcome) {
-    const result = OUTCOMES[outcome];
+    const result = OUTCOMES[outcome.kind];
     return (
       <div className="min-h-dvh">
         <AppHeader title="Add a bench" />
@@ -84,12 +138,12 @@ export default function Add() {
             <EmptyHeader>
               <EmptyMedia className={`size-14 rounded-full [&_svg]:size-7 ${result.tone}`}>{result.icon}</EmptyMedia>
               <EmptyTitle>{result.title}</EmptyTitle>
-              <EmptyDescription>{result.description}</EmptyDescription>
+              <EmptyDescription>{outcome.detail ?? result.description}</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               <div className="flex gap-2">
                 <Button render={<Link to="/" />}>Back to the map</Button>
-                {outcome !== "limit" && (
+                {outcome.kind !== "limit" && (
                   <Button variant="outline" render={<Link to="/add" reloadDocument />}>
                     Add another
                   </Button>
@@ -110,14 +164,10 @@ export default function Add() {
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-5">
         <section className="flex flex-col gap-2">
           <h2 className="font-medium text-sm">1. Photo</h2>
-          {hasPhoto ? (
+          {photoUrl ? (
             <div className="relative">
-              {photoUrl ? (
-                <img src={photoUrl} alt="Your bench" className="aspect-4/3 w-full rounded-xl object-cover" />
-              ) : (
-                <BenchPhoto hue={150} className="aspect-4/3 w-full" />
-              )}
-              <Button size="sm" variant="outline" className="absolute end-3 bottom-3 shadow-md" onClick={() => fileInput.current?.click()}>
+              <img src={photoUrl} alt="Your bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+              <Button size="sm" variant="outline" className="absolute end-3 bottom-3 shadow-md" disabled={busy} onClick={() => fileInput.current?.click()}>
                 <RefreshCwIcon />
                 Retake
               </Button>
@@ -144,17 +194,29 @@ export default function Add() {
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <h2 className="font-medium text-sm">2. Location</h2>
-            {hasPhoto && (
+            {source && source !== "manual" && (
               <Badge variant="success">
                 <MapPinIcon />
-                From your photo
+                {LOCATION_SOURCE[source]}
               </Badge>
             )}
           </div>
           <div className="h-56 overflow-hidden rounded-xl border">
-            <MapView center={pin} zoom={15.5} pin={pin} onPinChange={setPin} showControls={false} />
+            <PinPicker
+              pin={pin}
+              onPinChange={(next) => {
+                setPin(next);
+                setSource("manual");
+              }}
+            />
           </div>
-          <p className="text-muted-foreground text-sm">Tap the map or drag the pin to adjust.</p>
+          <p className="text-muted-foreground text-sm">
+            {locating
+              ? "Finding the location…"
+              : file && !pin
+                ? "We could not find the location. Tap the map to place the pin."
+                : "Tap the map or drag the pin to adjust."}
+          </p>
         </section>
 
         <section>
@@ -164,6 +226,7 @@ export default function Add() {
               value={note}
               maxLength={NOTE_LIMIT}
               rows={3}
+              disabled={busy}
               placeholder="What makes this bench worth a sit?"
               onChange={(event) => setNote(event.target.value)}
             />
@@ -172,11 +235,18 @@ export default function Add() {
             </FieldDescription>
           </Field>
         </section>
+
+        {error && (
+          <Alert variant="error">
+            <CircleAlertIcon />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
       </main>
 
       <div className="fixed inset-x-0 bottom-0 border-t bg-background/90 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur">
         <div className="mx-auto max-w-2xl">
-          <Button size="xl" className="w-full" disabled={!hasPhoto || busy} loading={busy} onClick={submit}>
+          <Button size="xl" className="w-full" disabled={!file || !pin || busy} loading={busy} onClick={submit}>
             {busy ? "Checking your photo…" : "Add bench"}
           </Button>
         </div>
