@@ -12,6 +12,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-19-geobenching-design.md`. Read it before starting any task.
 
+**Status (2026-11-19):** Tasks 1 to 11 are complete on branch `build-v1`. Reviews changed the code in several places, so the code blocks below are no longer exact; `docs/decision-log.md` lists every change and `docs/architecture.md` describes the result. Task 12 (deploy) is outstanding and needs the repository owner. Two parts of Task 12 have changed: the README already exists, and the moderation trial from Task 6 Step 2 must be run first, including photos that should be refused. Its CPU fallback of moderating only the thumbnail would undo the decision to moderate both images.
+
 ## Global Constraints
 
 - Free Workers plan: about 10ms CPU per request. Never decode or re-encode images in the Worker.

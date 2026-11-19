@@ -1,0 +1,97 @@
+# GeoBenching: decision log
+
+Last updated: 2026-11-19, at the end of the v1 build on branch `build-v1`.
+
+Decisions are in the order they were made. Sections 1 and 2 are decisions you made or approved. Sections 3 and 4 are decisions made on your behalf while the build ran unattended; each says what it costs if it is wrong, so you can reverse any of them.
+
+## 1. Product and platform decisions (yours)
+
+| # | Decision | Alternatives considered | Why |
+|---|---|---|---|
+| 1 | "Safe photos" means content moderation, uploader privacy and upload security | Durability and backups as well | These three were the ones you chose |
+| 2 | Anyone can view the map; sign-in is needed to add | Private, members only | Makes the map useful to share |
+| 3 | Sized for friends and a hobby: tens of users, up to low thousands of benches, £0 target | Planning for public scale | Keeps everything on free tiers |
+| 4 | Automated check, then publish; doubtful photos go to an admin queue | Approve everything by hand; publish everything and rely on reports | Fast for honest uploads without leaving the map unguarded |
+| 5 | Google sign-in only | Email and password; several providers | No passwords to store and no email to send |
+| 6 | Cloudflare for everything: Workers, D1, R2, Workers AI | Supabase; a small VPS | One free platform, one deploy |
+| 7 | MapLibre with free OpenFreeMap tiles | Mapbox | No usage fees or API key |
+| 8 | Design mockups before building, using coss ui | Build first, style later | You asked to see the screens first |
+| 9 | Switch the app from SvelteKit to React Router | Keep SvelteKit and redo the mockups in another kit | coss ui is React-only, so the mockups could become the real UI |
+| 10 | Screens approved as shown in `docs/mockups/`, with the pale `positron` map | Full-colour `liberty` map | You approved the screens as they were |
+| 11 | Build with one subagent per task, each reviewed | Build inline in one session | You chose option 1 |
+
+## 2. Design decisions in the approved spec
+
+| # | Decision | Why |
+|---|---|---|
+| 12 | Resize photos in the browser; the server never decodes images | The free Workers plan allows about 10ms CPU per request |
+| 13 | Strip metadata twice: browser canvas, then a server sanitiser | The browser step can be bypassed by a hostile client |
+| 14 | Private R2 bucket; photos served through the Worker | Lets pending and rejected photos stay hidden |
+| 15 | Sessions are random tokens with only a hash stored; 30 days | A database leak does not expose usable sessions |
+| 16 | No email address or profile picture stored; scopes `openid profile` | Least personal data |
+| 17 | Moderation sits behind a `Moderator` interface | The model can be swapped (for example for Claude Haiku) without touching the upload code |
+| 18 | An upload is never published without a verdict; errors leave it pending | Fail safe |
+| 19 | Two reports return a bench to the queue | One report alone is too easy to abuse |
+| 20 | Public data: photo, location, note, display name, month and year | Exact times and user ids are not needed |
+| 21 | Admins are made by editing the database | No admin-management UI to secure |
+| 22 | Deletes and admin operations are page actions, not a REST `DELETE` | Fewer endpoints to protect |
+| 23 | Tests exercise the server modules against real local D1 and R2, not the route files | The routes hold no logic |
+
+## 3. Decisions made during the build
+
+These came from the per-task reviews. In each case the plan's code was changed.
+
+| # | Task | Decision | Why | Cost if wrong |
+|---|---|---|---|---|
+| 24 | Setup | Work on branch `build-v1` in the main folder, not a separate worktree | Dependencies and local Cloudflare state live there | The folder's files changed while the build ran |
+| 25 | 6 | The live Workers AI trial was skipped; the moderator is written to the documented shape | Your Cloudflare credentials and sample photos were not available | The image format or the model's judgement may be wrong; see "Outstanding" |
+| 26 | 3, 8–11 | Checks needing a real Google sign-in were replaced by a session inserted into the local database | No OAuth client existed | Sign-in bugs would only show at your check |
+| 27 | 12 | Deploy was not attempted | It acts on your Cloudflare and Google accounts | None; it is waiting for you |
+| 28 | 2 | The JPEG sanitiser keeps only an allowlist of segment types and rejects the rest | The planned version removed known metadata but let unknown segments carry hidden data | An unusual but valid JPEG is refused; browser-made JPEGs are unaffected |
+| 29 | 3 | Failed Google sign-ins are logged (never codes or tokens); the account id claim is validated | A silent failure on an untried path would be hard to diagnose | None significant |
+| 30 | 5 | Both the main photo and the thumbnail are moderated; the stricter verdict wins | The thumbnail is uploaded separately and shown publicly, so it could differ from the main photo | Two AI calls per upload, so twice the daily allowance used |
+| 31 | 5 | Failure paths in the upload were guarded (a failed delete, a failed insert) | They could leave unsafe photos stored or photos with no record | None significant |
+| 32 | 6 | Use the platform's native base64 encoding | A hand-written version risked the CPU limit on large photos | None |
+| 33 | 7 | Missing or blank coordinates are refused | They were being read as 0, placing a bench at 0°, 0° | None |
+| 34 | 7 | Oversized files are refused before being read; photo "not found" responses are not cached | Saves memory; a cached 404 would hide a photo after it is published | None |
+| 35 | 8 | Approve only works on a bench that is still pending | Two admins acting at once could republish a rejected bench | None |
+| 36 | 8 | Deletions change the database first, storage second | A failure the other way round leaves a live bench with no photo | A failed delete leaves an unreachable file in R2 that nothing cleans up |
+| 37 | 8 | The ban target comes from the bench, and admins cannot be banned from the UI | The form field could be tampered with | Banning an admin needs a database edit |
+| 38 | 9 | Map requests cancel their predecessors; a report is tied to the bench it was sent for | Late responses could show the wrong markers or the wrong "reported" message | None |
+| 39 | 9 | The "base map unavailable" banner only shows if the map style fails to load | One failed tile was enough to show it permanently | If tiles fail later there is no banner |
+| 40 | 10 | Picking a new photo clears the pin, and stale location lookups are ignored | Photo B could be uploaded at photo A's location | Retaking a photo means placing the pin again |
+| 41 | 10 | Browser error text is replaced by plain messages; double taps cannot upload twice | Raw errors meant nothing to users | None |
+| 42 | 11 | `/me` deletes only your own benches, even for an admin | An admin could delete anyone's bench there, bypassing the queue | See 46, which adds the proper take-down route |
+| 43 | 11 | Suspended users cannot change their display name, but can still delete their account | The name is public | None |
+
+## 4. Decisions made after the final whole-build review
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 44 | The upload limit is counted in its own table, keyed by a one-way hash of the Google account id, kept for 24 hours | Deleting a bench, or deleting the account and signing in again, reset the limit; one script could use up the daily AI allowance | A hash of a deleted user's Google id is kept for up to 24 hours |
+| 45 | A ban is recorded against the same hash and survives account deletion | A banned person could delete their account and return unbanned | The hash of a banned account is kept indefinitely. This changes "deleting your account removes everything" and the spec now says so |
+| 46 | A report from an admin takes a bench down at once | After 42 there was no way for an admin to remove a published bench | An admin cannot file an ordinary single report |
+| 47 | The admin queue shows the thumbnail as a small inset on the photo | Admins were approving a thumbnail they could not see | A small change to an approved screen |
+| 48 | The map loads a larger area than the screen and does not reload inside it | Every pan ran a database query; a few dozen visitors could exhaust the free daily read allowance | Someone else's new bench inside the loaded area does not appear until you move or reload |
+| 49 | The photo input no longer forces the camera | The approved text says "or choose one from your library", and library photos carry the location data | One extra tap to open the camera. This departs from the original spec wording |
+| 50 | Coordinates are stored rounded to 5 decimal places (about 1 metre) | Full device precision is unnecessary | None meaningful |
+| 51 | The fake moderator is ignored in production builds | A mis-set variable would publish every photo unchecked | Production cannot be smoke-tested with the fake |
+| 52 | After uploading, "Back to the map" opens the map at the new bench | At the default UK view the new bench was not visible | None |
+| 53 | The live moderation trial, with photos that must be refused, is a hard gate before sharing the site | If the model ignored the image it would still answer, probably "fine", for every photo | Launch waits on the trial |
+| 54 | Smaller hardening: clearer failure when sign-in is not configured, cancelled sign-in returns to the map, malformed uploads get a 400, the ban is applied in one database batch, an extra CSP directive, the same-origin check has tests | Review findings | None |
+
+Review findings that were looked at and left for later are listed, with reasons, in the final review. The main ones: route files have no tests of their own, old sessions are not pruned, and the map's 2,000-bench cap has no defined order.
+
+## Outstanding: needs you
+
+1. **Google OAuth client.** Create one and try a real sign-in and sign-out.
+2. **Moderation trial.** Cloudflare account id, an API token, and sample photos including ones that should be refused.
+3. **Deploy.** Create the D1 database and R2 bucket, set secrets, deploy, and add the production redirect address to the OAuth client.
+4. **Phone test.** Camera, location, a real upload, and the console checks listed in the README.
+5. **Merge and push.** The build is 27 commits on `build-v1`, not pushed and not merged into `main`.
+
+## Open questions for you
+
+- Decision 45 keeps a hash for banned accounts indefinitely. Say if you would rather a ban ended with the account.
+- Decision 49 removed the forced camera. Say if you would rather the camera opened directly.
+- Decision 30 doubles AI use per upload. It can be dropped to the thumbnail only if the daily allowance becomes a problem.

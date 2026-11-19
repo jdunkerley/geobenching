@@ -1,7 +1,7 @@
 # GeoBenching: design
 
 Date: 2026-11-19
-Status: approved. Revised on 2026-11-19 after the design mockups: the app framework changed from SvelteKit to React Router so that the coss ui mockups become the real UI.
+Status: approved. Revised on 2026-11-19 after the design mockups: the app framework changed from SvelteKit to React Router so that the coss ui mockups become the real UI. Revised again at the end of the build to record decisions made during implementation; these are marked "(build decision)" and explained in `docs/decision-log.md`. The system as built is described in `docs/architecture.md`.
 
 ## Purpose
 
@@ -99,6 +99,8 @@ CREATE TABLE reports (
 );
 ```
 
+Two further tables have no link to `users` (build decision). `uploads (id, subject_key, created_at)` counts uploads for the daily limit, and `banned_subjects (subject_key, created_at)` records bans. Both are keyed by a SHA-256 hash of the Google account id, so the limit survives deleting a bench or an account and a ban survives deleting the account. Upload rows are removed after 24 hours.
+
 We do not store the user's email address or Google profile picture. One photo per bench. R2 holds two objects per bench: `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg`.
 
 Admins are created by setting `role = 'admin'` directly in D1; there is no UI for it.
@@ -121,12 +123,12 @@ Deleting a bench, renaming, deleting the account and all admin operations are Re
 
 ## Upload flow
 
-1. **Client.** The user picks a photo with `<input type="file" accept="image/*" capture="environment">`. The client reads EXIF GPS if present; otherwise it asks for browser geolocation. The user confirms or drags the pin on a map.
+1. **Client.** The user picks a photo with `<input type="file" accept="image/*">`, so phones offer both the camera and the photo library (build decision: the `capture` attribute was removed, because library photos are the ones that carry location data). The client reads EXIF GPS if present; otherwise it asks for browser geolocation. The user confirms or drags the pin on a map.
 2. **Client.** The image is drawn to a canvas and exported twice as JPEG: main (longest edge 1600px, quality 0.8) and thumbnail (longest edge 400px). Canvas export drops EXIF.
-3. **Server: gatekeeping.** Reject unless: valid session, user not banned, `Origin` header matches the site, fewer than 20 uploads by this user in the last 24 hours, main at most 1.5 MB, thumbnail at most 150 KB, latitude and longitude in range, note at most 280 characters.
-4. **Server: sanitise.** Both files go through the JPEG sanitiser. It requires the SOI marker, walks the segment structure, drops every `APPn` and `COM` segment (EXIF, XMP, ICC, comments), requires a frame header with dimensions within limits, and requires the file to end at EOI with no trailing bytes. Anything that fails is rejected with 400.
+3. **Server: gatekeeping.** Reject unless: valid session, user not banned, `Origin` header matches the site, fewer than 20 uploads by this person in the last 24 hours (counted in `uploads`, so deleted benches still count), main at most 1.5 MB, thumbnail at most 150 KB, latitude and longitude in range, note at most 280 characters.
+4. **Server: sanitise.** Both files go through the JPEG sanitiser. It requires the SOI marker, walks the segment structure, drops every `APPn` and `COM` segment (EXIF, XMP, ICC, comments), rejects any segment type that is not on a short allowlist of image-data segments (build decision), requires a frame header with dimensions within limits, and requires the file to end at EOI with no trailing bytes. Anything that fails is rejected with 400.
 5. **Server: store.** Write both objects to R2 under a new random `photo_key` and insert the bench with status `pending`.
-6. **Server: moderate.** Call the moderator with the main image. Apply the verdict (below) and update the row.
+6. **Server: moderate.** Call the moderator with both the main image and the thumbnail and combine the two answers into the stricter verdict (build decision: the thumbnail is uploaded separately and shown publicly). Apply the verdict (below) and update the row. Coordinates are stored rounded to 5 decimal places.
 7. **Response.** The client is told the outcome: published, held for review, or rejected with the reason.
 
 If moderation errors or times out, the bench stays `pending` and appears in the admin queue. Uploads never publish without a verdict.
@@ -152,16 +154,16 @@ The Workers AI implementation sends the image to a vision model with a prompt as
 | not `isBench`, or `hasPeopleOrPlates` | Stays `pending`; goes to admin queue; uploader told it is awaiting review |
 | otherwise | Status `published` |
 
-**Reports.** Any signed-in user can report a published bench once. A bench with 2 or more reports returns to `pending` until an admin reviews it. Admin can approve, reject (which deletes the photos) or ban the uploader (which sets all their benches to `rejected`).
+**Reports.** Any signed-in user can report a published bench once. A bench with 2 or more reports returns to `pending` until an admin reviews it. A report from an admin returns it to `pending` at once (build decision: this is the admin take-down route). The review queue shows both the main photo and the thumbnail. Admin can approve, reject (which deletes the photos) or ban the uploader (which sets all their benches to `rejected`).
 
-**Known risk.** The quality of the Workers AI vision model on this task is untested. The first implementation step for this unit is a manual trial against a small set of sample images. If it is unreliable, the interface lets us swap in another provider (for example Claude Haiku) without touching the upload flow.
+**Known risk.** The quality of the Workers AI vision model on this task is untested, and the live trial was not run during the build. If the model ignored the image it would still return an answer, so the trial must include photos that should be refused, and must pass before the site is shared. The first implementation step for this unit is a manual trial against a small set of sample images. If it is unreliable, the interface lets us swap in another provider (for example Claude Haiku) without touching the upload flow.
 
 ## Privacy
 
 - Metadata is removed twice: by canvas re-encoding in the browser and by the server sanitiser.
 - Public data per bench: photo, location, note, display name, and the month and year added. Exact timestamps are not exposed.
 - The `/add` page shows a short notice: avoid photographing people, and think twice before pinning a bench at your own home.
-- Users can delete any of their benches, and delete their account, which removes their benches, photos, sessions and reports.
+- Users can delete any of their benches, and delete their account, which removes their benches, photos, sessions and reports. Two things outlive that (build decision): the hashed account id in `uploads` for up to 24 hours, and, if the account was banned, the hashed account id in `banned_subjects`, so that deleting the account does not lift the ban.
 
 ## Security
 
