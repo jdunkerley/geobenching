@@ -17,10 +17,10 @@ import { bindings } from "./.server/guard";
 
 export const middleware: Route.MiddlewareFunction[] = [
   async ({ request, context }, next) => {
+    context.set(nonceContext, crypto.randomUUID().replaceAll("-", ""));
     const token = await sessionCookie.parse(request.headers.get("Cookie"));
     const user = typeof token === "string" && token ? await validateSession(bindings().DB, token) : null;
     context.set(userContext, user);
-    context.set(nonceContext, crypto.randomUUID().replaceAll("-", ""));
 
     const response = await next();
     response.headers.set("X-Content-Type-Options", "nosniff");

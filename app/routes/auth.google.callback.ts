@@ -25,7 +25,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   try {
     const tokens = await googleClient(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, url.origin).validateAuthorizationCode(code, verifier);
     claims = decodeIdToken(tokens.idToken()) as { sub: string; given_name?: string };
-  } catch {
+    if (typeof claims.sub !== "string" || !claims.sub) throw new Error("ID token has no sub claim");
+  } catch (error) {
+    console.error("Google sign-in failed", error);
     throw failed();
   }
 
