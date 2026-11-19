@@ -2,7 +2,7 @@ import { insertBench, setBenchStatus } from './benches';
 import { sanitiseJpeg } from './jpeg';
 import { combineVerdicts, decide } from './moderation/decide';
 import { deletePhotos, putPhoto } from './photos';
-import { checkUploadLimit } from './ratelimit';
+import { checkUploadLimit, recordUpload } from './ratelimit';
 import type { BenchStatus, Moderator, User } from './types';
 
 export const LIMITS = {
@@ -77,6 +77,13 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 		console.error('Could not insert bench', error);
 		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
 		return { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
+	}
+
+	// Counted once the row exists, so held and rejected uploads use a slot but failed ones do not.
+	try {
+		await recordUpload(deps.db, user.id, now);
+	} catch (error) {
+		console.error('Could not record upload', error);
 	}
 
 	let outcome: { status: BenchStatus; reason: string | null };

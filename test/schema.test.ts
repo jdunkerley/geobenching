@@ -5,7 +5,7 @@ import { makeUser } from './helpers';
 it('has the migrated tables and enforces foreign keys', async () => {
 	const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
 	const names = tables.results.map((r) => r.name);
-	expect(names).toEqual(expect.arrayContaining(['users', 'sessions', 'benches', 'reports']));
+	expect(names).toEqual(expect.arrayContaining(['users', 'sessions', 'benches', 'reports', 'uploads', 'banned_subjects']));
 
 	const user = await makeUser();
 	await env.DB.prepare('INSERT INTO sessions (id_hash, user_id, expires_at) VALUES (?, ?, ?)')

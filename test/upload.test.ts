@@ -4,6 +4,7 @@ import { getBench } from '../app/.server/benches';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { subjectKeyOfUser } from '../app/.server/subject';
 import { createBench, type UploadInput } from '../app/.server/upload';
 import type { Moderator } from '../app/.server/types';
 import { buildJpeg, makeUser } from './helpers';
@@ -175,6 +176,23 @@ describe('createBench', () => {
 		const result = await createBench(deps(), user, input());
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 429 });
 		expect((result as { resetAt?: number }).resetAt).toBeGreaterThan(Date.now());
+	});
+
+	it('uses an upload slot for created benches but not for invalid input or storage failures', async () => {
+		const user = await makeUser();
+		const key = (await subjectKeyOfUser(env.DB, user.id))!;
+		const slots = async () =>
+			(await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>())!.n;
+
+		await createBench(deps(), user, input({ lat: 91 }));
+		const brokenBucket = { put: async () => { throw new Error('R2 down'); }, delete: async () => {} } as unknown as R2Bucket;
+		await quietly(() => createBench({ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN) }, user, input()));
+		expect(await slots()).toBe(0);
+
+		await createBench(deps(new FakeModerator({ ...CLEAN, unsafe: true })), user, input());
+		await createBench(deps(new FakeModerator({ ...CLEAN, isBench: false })), user, input());
+		await createBench(deps(), user, input());
+		expect(await slots()).toBe(3);
 	});
 
 	it('returns 500 and creates no row when storage fails', async () => {

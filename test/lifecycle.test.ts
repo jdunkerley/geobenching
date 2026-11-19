@@ -1,11 +1,13 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { createSession, validateSession } from '../app/.server/auth/session';
+import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench, listByUser } from '../app/.server/benches';
 import { approveBench, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { reportBench } from '../app/.server/reports';
+import { subjectKeyFor } from '../app/.server/subject';
 import type { User } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
@@ -89,6 +91,24 @@ describe('lifecycle', () => {
 		expect(await validateSession(env.DB, token)).toBeNull();
 		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(owner.id).first<{ banned: number }>();
 		expect(row!.banned).toBe(1);
+		const banned = await env.DB.prepare('SELECT 1 AS hit FROM banned_subjects WHERE subject_key = ?')
+			.bind(await subjectKeyFor(`sub-${owner.id}`))
+			.first();
+		expect(banned).not.toBeNull();
+	});
+
+	it('keeps a ban when the banned user deletes the account and signs in again', async () => {
+		const sub = `g-${crypto.randomUUID()}`;
+		const { user } = await upsertGoogleUser(env.DB, sub, 'Mallory');
+		await banUser(env.DB, env.PHOTOS, user.id);
+		await deleteAccount(env.DB, env.PHOTOS, user.id);
+
+		const again = await upsertGoogleUser(env.DB, sub, 'Mallory');
+		expect(again.created).toBe(true);
+		expect(again.user.banned).toBe(true);
+
+		const unrelated = await upsertGoogleUser(env.DB, `g-${crypto.randomUUID()}`, 'Grace');
+		expect(unrelated.user.banned).toBe(false);
 	});
 
 	it('deletes an account with its benches, photos, sessions and reports', async () => {

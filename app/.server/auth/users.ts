@@ -1,3 +1,4 @@
+import { subjectKeyFor } from '../subject';
 import type { Role, User } from '../types';
 
 type Row = { id: string; display_name: string; role: Role; banned: number };
@@ -14,9 +15,13 @@ export async function upsertGoogleUser(
 	if (existing) return { user: toUser(existing), created: false };
 
 	const name = defaultName.trim().slice(0, 40) || 'Bencher';
+	const banned = await db
+		.prepare('SELECT 1 AS hit FROM banned_subjects WHERE subject_key = ?')
+		.bind(await subjectKeyFor(googleSub))
+		.first();
 	await db
-		.prepare('INSERT INTO users (id, google_sub, display_name, created_at) VALUES (?, ?, ?, ?)')
-		.bind(crypto.randomUUID(), googleSub, name, now)
+		.prepare('INSERT INTO users (id, google_sub, display_name, banned, created_at) VALUES (?, ?, ?, ?, ?)')
+		.bind(crypto.randomUUID(), googleSub, name, banned ? 1 : 0, now)
 		.run();
 	const created = await db.prepare(select).bind(googleSub).first<Row>();
 	return { user: toUser(created!), created: true };

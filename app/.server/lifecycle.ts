@@ -1,5 +1,6 @@
 import { deleteBenchRow, getBench, setBenchStatus } from './benches';
 import { deletePhotos } from './photos';
+import { subjectKeyFor } from './subject';
 import type { User } from './types';
 
 /** Storage is cleaned up after the database; a failure leaves an orphaned object, never a row pointing at nothing. */
@@ -43,15 +44,17 @@ export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: str
 }
 
 export async function banUser(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
-	const user = await db.prepare('SELECT role FROM users WHERE id = ?').bind(userId).first<{ role: string }>();
+	const user = await db.prepare('SELECT role, google_sub FROM users WHERE id = ?').bind(userId).first<{ role: string; google_sub: string }>();
 	if (!user || user.role === 'admin') return;
-	await db.prepare('UPDATE users SET banned = 1 WHERE id = ?').bind(userId).run();
-	await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
+	const subjectKey = await subjectKeyFor(user.google_sub);
 	const keys = await photoKeysOf(db, userId);
-	await db
-		.prepare("UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id = ?")
-		.bind(userId)
-		.run();
+	// The subject key outlives the account, so deleting it and signing in again does not lift the ban.
+	await db.batch([
+		db.prepare('UPDATE users SET banned = 1 WHERE id = ?').bind(userId),
+		db.prepare('INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) VALUES (?, ?)').bind(subjectKey, Date.now()),
+		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
+		db.prepare("UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id = ?").bind(userId)
+	]);
 	for (const key of keys) await tryDeletePhotos(bucket, key);
 }
 
