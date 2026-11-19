@@ -66,6 +66,19 @@ describe('servePhoto', () => {
 		expect((await servePhoto(env.DB, env.PHOTOS, null, bench.photoKey, 'main')).status).toBe(404);
 	});
 
+	it('404s for a rejected bench', async () => {
+		const { bench } = await upload();
+		await setBenchStatus(env.DB, bench.id, 'rejected', 'Removed');
+		const res = await servePhoto(env.DB, env.PHOTOS, null, bench.photoKey, 'main');
+		expect(res.status).toBe(404);
+	});
+
+	it('marks 404s as not cacheable', async () => {
+		const res = await servePhoto(env.DB, env.PHOTOS, null, crypto.randomUUID(), 'main');
+		expect(res.status).toBe(404);
+		expect(res.headers.get('cache-control')).toBe('no-store');
+	});
+
 	it('404s for unknown keys and invalid sizes', async () => {
 		const { bench } = await upload();
 		expect((await servePhoto(env.DB, env.PHOTOS, null, crypto.randomUUID(), 'main')).status).toBe(404);

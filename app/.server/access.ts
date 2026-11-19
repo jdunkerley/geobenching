@@ -12,7 +12,7 @@ export function canViewPhoto(bench: Pick<Bench, 'status' | 'userId'>, viewer: Us
 	return false;
 }
 
-const notFound = () => new Response('Not found', { status: 404 });
+const notFound = () => new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
 
 export async function servePhoto(
 	db: D1Database,

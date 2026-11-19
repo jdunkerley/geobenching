@@ -1,22 +1,17 @@
 import { listPublishedInBox } from "~/.server/benches";
+import { parseBbox, parseNumber } from "~/.server/input";
 import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
 import { getModerator } from "~/.server/moderation";
-import { createBench } from "~/.server/upload";
+import { LIMITS, createBench } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
 
 const bad = (message: string) => Response.json({ message }, { status: 400 });
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const parts = (new URL(request.url).searchParams.get("bbox") ?? "").split(",").map(Number);
-  const [w, s, e, n] = parts;
-  const valid =
-    parts.length === 4 &&
-    parts.every(Number.isFinite) &&
-    s < n && s >= -90 && n <= 90 &&
-    w >= -180 && w <= 180 && e >= -180 && e <= 180;
-  if (!valid) return bad("bbox must be w,s,e,n in degrees.");
+  const box = parseBbox(new URL(request.url).searchParams.get("bbox"));
+  if (!box) return bad("bbox must be w,s,e,n in degrees.");
 
-  const benches = await listPublishedInBox(bindings().DB, { w, s, e, n });
+  const benches = await listPublishedInBox(bindings().DB, box);
   return Response.json(
     {
       type: "FeatureCollection",
@@ -39,6 +34,11 @@ export async function action({ request, context }: Route.ActionArgs) {
   const main = form.get("main");
   const thumb = form.get("thumb");
   if (!(main instanceof File) || !(thumb instanceof File)) return bad("Photo missing.");
+  if (main.size > LIMITS.mainBytes) return bad("Photo is too large.");
+  if (thumb.size > LIMITS.thumbBytes) return bad("Thumbnail is too large.");
+  const lat = parseNumber(form.get("lat"));
+  const lng = parseNumber(form.get("lng"));
+  if (lat === null || lng === null) return bad("Location missing.");
   const noteField = form.get("note");
 
   const result = await createBench(
@@ -47,8 +47,8 @@ export async function action({ request, context }: Route.ActionArgs) {
     {
       main: new Uint8Array(await main.arrayBuffer()),
       thumb: new Uint8Array(await thumb.arrayBuffer()),
-      lat: Number(form.get("lat")),
-      lng: Number(form.get("lng")),
+      lat,
+      lng,
       note: typeof noteField === "string" ? noteField : null,
     },
   );
