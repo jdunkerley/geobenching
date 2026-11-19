@@ -1,79 +1,37 @@
-# Welcome to React Router!
+# GeoBenching
 
-A modern, production-ready template for building full-stack React applications using React Router.
+A map of benches, built from geolocated phone photos.
 
-## Features
+- Design: `docs/superpowers/specs/2026-11-19-geobenching-design.md`
+- Screen designs: `docs/mockups/`
+- Stack: React Router on Cloudflare Workers, coss ui, D1, R2, Workers AI, MapLibre with OpenFreeMap tiles
 
-- 🚀 Server-side rendering
-- ⚡️ Hot Module Replacement (HMR)
-- 📦 Asset bundling and optimization
-- 🔄 Data loading and mutations
-- 🔒 TypeScript by default
-- 🎉 TailwindCSS for styling
-- 📖 [React Router docs](https://reactrouter.com/)
+## Local development
 
-## Getting Started
+1. `npm install`
+2. Create `.dev.vars` with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `FAKE_MODERATION=1` (see `.dev.vars.example`)
+3. `npm run db:local`
+4. `npm run dev`
 
-### Installation
+The Workers AI binding is remote-only, so `npm run dev` needs a Cloudflare login first: run `npx wrangler login` once.
 
-Install the dependencies:
+## Tests
 
-```bash
-npm install
-```
+`npm test` runs the server modules inside the Workers runtime against local D1 and R2.
 
-### Development
+## Deploy
 
-Start the development server with HMR:
+`npm run deploy`. Apply new migrations first with `npx wrangler d1 migrations apply geobenching --remote`.
 
-```bash
-npm run dev
-```
+## Before going live
 
-Your application will be available at `http://localhost:5173`.
+Do not share the URL until all of these pass.
 
-## Previewing the Production Build
+1. **Moderation trial, with negative controls.** Run `scripts/moderation-trial.mjs` over a folder of test photos (usage is at the top of the script). Include a photo that is not a bench, which must come back `isBench: false`, and a photo with a face, which must come back `hasPeopleOrPlates: true`, as well as real bench photos. Then upload the same negative controls through the deployed Worker and confirm both are held for review in `/admin` rather than published. If the model ignored the image it would still answer from the text alone, so a clean verdict for every photo means moderation is not working.
+2. **CPU time.** Watch `npx wrangler tail` during the first real uploads and page loads for "exceeded CPU" errors.
+3. **Content Security Policy.** Check the browser console for Content Security Policy errors on `/`, `/add`, `/me` and `/admin`, with the map loaded.
 
-Preview the production build locally:
+## Admin
 
-```bash
-npm run preview
-```
-
-## Building for Production
-
-Create a production build:
-
-```bash
-npm run build
-```
-
-## Deployment
-
-Deployment is done using the Wrangler CLI.
-
-To build and deploy directly to production:
-
-```sh
-npm run deploy
-```
-
-To deploy a preview URL:
-
-```sh
-npx wrangler versions upload
-```
-
-You can then promote a version to production after verification or roll it out progressively.
-
-```sh
-npx wrangler versions deploy
-```
-
-## Styling
-
-This template comes with [Tailwind CSS](https://tailwindcss.com/) already configured for a simple default starting experience. You can use whatever CSS framework you prefer.
-
----
-
-Built with ❤️ using React Router.
+Make a user an admin with:
+`npx wrangler d1 execute geobenching --remote --command "UPDATE users SET role = 'admin' WHERE id = '<id>';"`
