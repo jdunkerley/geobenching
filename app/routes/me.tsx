@@ -20,7 +20,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { type BenchStatus, type MyBench, myBenches } from "~/mock/data";
-import { useMockSession } from "~/mock/session";
+import { useUser } from "~/lib/session";
 
 export function meta() {
   return [{ title: "My benches · GeoBenching" }];
@@ -88,7 +88,9 @@ function BenchRow({ bench, onDelete }: { bench: MyBench; onDelete: () => void })
 }
 
 export default function Me() {
-  const { displayName, setDisplayName, setSignedIn } = useMockSession();
+  const displayName = useUser()?.displayName ?? "";
+  const setDisplayName = (_name: string) => {};
+  const setSignedIn = (_value: boolean) => {};
   const [name, setName] = useState(displayName);
   const [saved, setSaved] = useState(false);
   const [list, setList] = useState(myBenches);

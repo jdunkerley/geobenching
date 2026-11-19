@@ -1,10 +1,10 @@
 import { ArmchairIcon, ArrowLeftIcon, LogOutIcon, ShieldCheckIcon, UserIcon } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useFetcher } from "react-router";
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { cn } from "~/lib/utils";
-import { useMockSession } from "~/mock/session";
+import { useUser } from "~/lib/session";
 
 export function Logo() {
   return (
@@ -18,11 +18,12 @@ export function Logo() {
 }
 
 function UserMenu() {
-  const { signedIn, isAdmin, displayName, setSignedIn } = useMockSession();
+  const user = useUser();
+  const signOut = useFetcher();
 
-  if (!signedIn) {
+  if (!user) {
     return (
-      <Button size="sm" onClick={() => setSignedIn(true)}>
+      <Button size="sm" render={<a href="/auth/google" />}>
         Sign in with Google
       </Button>
     );
@@ -35,7 +36,7 @@ function UserMenu() {
         className="cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         <Avatar>
-          <AvatarFallback className="bg-primary/10 font-semibold text-primary">{displayName.slice(0, 1).toUpperCase()}</AvatarFallback>
+          <AvatarFallback className="bg-primary/10 font-semibold text-primary">{user.displayName.slice(0, 1).toUpperCase()}</AvatarFallback>
         </Avatar>
       </MenuTrigger>
       <MenuPopup align="end" className="min-w-48">
@@ -43,14 +44,14 @@ function UserMenu() {
           <UserIcon />
           My benches
         </MenuItem>
-        {isAdmin && (
+        {user.role === "admin" && (
           <MenuItem render={<Link to="/admin" />}>
             <ShieldCheckIcon />
             Review queue
           </MenuItem>
         )}
         <MenuSeparator />
-        <MenuItem onClick={() => setSignedIn(false)}>
+        <MenuItem onClick={() => signOut.submit(null, { method: "post", action: "/auth/logout" })}>
           <LogOutIcon />
           Sign out
         </MenuItem>

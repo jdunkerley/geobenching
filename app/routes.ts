@@ -5,4 +5,7 @@ export default [
   route("add", "routes/add.tsx"),
   route("me", "routes/me.tsx"),
   route("admin", "routes/admin.tsx"),
+  route("auth/google", "routes/auth.google.ts"),
+  route("auth/google/callback", "routes/auth.google.callback.ts"),
+  route("auth/logout", "routes/auth.logout.ts"),
 ] satisfies RouteConfig;

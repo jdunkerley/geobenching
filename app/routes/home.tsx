@@ -7,14 +7,14 @@ import { MapView } from "~/components/map-view";
 import { Button } from "~/components/ui/button";
 import { Drawer, DrawerDescription, DrawerFooter, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from "~/components/ui/drawer";
 import { benches, formatMonth } from "~/mock/data";
-import { useMockSession } from "~/mock/session";
+import { useUser } from "~/lib/session";
 
 export function meta() {
   return [{ title: "GeoBenching" }, { name: "description", content: "A map of benches, one photo at a time." }];
 }
 
 export default function Home() {
-  const { signedIn, setSignedIn } = useMockSession();
+  const signedIn = useUser() !== null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reported, setReported] = useState(false);
   const selected = benches.find((bench) => bench.id === selectedId) ?? null;
@@ -41,7 +41,7 @@ export default function Home() {
             Add a bench
           </Button>
         ) : (
-          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" onClick={() => setSignedIn(true)}>
+          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<a href="/auth/google" />}>
             <CameraIcon />
             Sign in to add a bench
           </Button>
