@@ -54,4 +54,23 @@ describe('sanitiseJpeg', () => {
 	it('rejects an empty input', () => {
 		expect(sanitiseJpeg(new Uint8Array(), 1600).ok).toBe(false);
 	});
+
+	it('rejects an unknown length-prefixed segment such as JPGn', () => {
+		const payload = [...'hidden-payload'].map((c) => c.charCodeAt(0));
+		const input = spliceAfterSoi(buildJpeg(), 0xf5, payload);
+		expect(sanitiseJpeg(input, 1600)).toEqual({ ok: false, error: 'Corrupt JPEG structure' });
+	});
+
+	it('rejects a reserved marker segment', () => {
+		const payload = [...'hidden-payload'].map((c) => c.charCodeAt(0));
+		const input = spliceAfterSoi(buildJpeg(), 0x05, payload);
+		expect(sanitiseJpeg(input, 1600)).toEqual({ ok: false, error: 'Corrupt JPEG structure' });
+	});
 });
+
+/** Inserts a length-prefixed marker segment immediately after the 2-byte SOI. */
+function spliceAfterSoi(jpeg: Uint8Array, marker: number, payload: number[]): Uint8Array {
+	const length = payload.length + 2;
+	const seg = [0xff, marker, (length >> 8) & 0xff, length & 0xff, ...payload];
+	return new Uint8Array([...jpeg.slice(0, 2), ...seg, ...jpeg.slice(2)]);
+}

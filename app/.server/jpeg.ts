@@ -5,7 +5,9 @@ export type SanitiseResult =
 const fail = (error: string): SanitiseResult => ({ ok: false, error });
 
 /**
- * Validates JPEG structure and removes every APPn and COM segment (EXIF, XMP, ICC, JFIF, comments).
+ * Validates JPEG structure and keeps only an allowlist of marker segments: frame headers, Huffman,
+ * quantisation, restart and scan data. APPn and COM segments (EXIF, XMP, ICC, JFIF, comments) are dropped.
+ * Any other marker is rejected, so unknown length-prefixed segments cannot carry data through.
  * Never decodes pixels: it walks segment headers and uses native indexOf over scan data,
  * which keeps it inside the Workers free-plan CPU budget.
  */
@@ -78,7 +80,18 @@ export function sanitiseJpeg(input: Uint8Array, maxDimension: number): SanitiseR
 			continue;
 		}
 
-		if (!isMetadata) keep.push([pos, end]);
+		if (!isMetadata) {
+			const isKept =
+				isFrame ||
+				marker === 0xc4 || // DHT
+				marker === 0xcc || // DAC
+				marker === 0xdb || // DQT
+				marker === 0xdc || // DNL
+				marker === 0xdd || // DRI
+				marker === 0xdf; // EXP
+			if (!isKept) return fail('Corrupt JPEG structure');
+			keep.push([pos, end]);
+		}
 		pos = end;
 	}
 
