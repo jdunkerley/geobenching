@@ -1,0 +1,60 @@
+import { env } from 'cloudflare:workers';
+import type { Role, User } from '../app/.server/types';
+
+export async function makeUser(
+	overrides: Partial<{ role: Role; banned: boolean; displayName: string }> = {}
+): Promise<User> {
+	const user: User = {
+		id: crypto.randomUUID(),
+		displayName: overrides.displayName ?? 'Tester',
+		role: overrides.role ?? 'user',
+		banned: overrides.banned ?? false
+	};
+	await env.DB.prepare(
+		'INSERT INTO users (id, google_sub, display_name, role, banned, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+	)
+		.bind(user.id, `sub-${user.id}`, user.displayName, user.role, user.banned ? 1 : 0, Date.now())
+		.run();
+	return user;
+}
+
+const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+
+/** Builds a structurally valid JPEG. The pixel data is nonsense; only the structure matters. */
+export function buildJpeg(
+	opts: {
+		width?: number;
+		height?: number;
+		exif?: boolean;
+		comment?: boolean;
+		trailing?: number[];
+		pad?: number;
+	} = {}
+): Uint8Array {
+	const seg = (marker: number, payload: number[]) => [
+		0xff,
+		marker,
+		((payload.length + 2) >> 8) & 0xff,
+		(payload.length + 2) & 0xff,
+		...payload
+	];
+	const w = opts.width ?? 800;
+	const h = opts.height ?? 600;
+	const head = [
+		0xff, 0xd8,
+		...seg(0xe0, [...ascii('JFIF\0'), 1, 1, 0, 0, 1, 0, 1, 0, 0]),
+		...(opts.exif ? seg(0xe1, ascii('Exif\0\0GPS:51.5,-0.1')) : []),
+		...(opts.comment ? seg(0xfe, ascii('secret-comment')) : []),
+		...seg(0xdb, new Array(65).fill(1)),
+		...seg(0xc0, [8, h >> 8, h & 0xff, w >> 8, w & 0xff, 1, 1, 0x11, 0]),
+		...seg(0xc4, new Array(20).fill(0)),
+		...seg(0xda, [1, 1, 0, 0, 63, 0]),
+		0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56
+	];
+	const tail = [0xff, 0xd9, ...(opts.trailing ?? [])];
+	const out = new Uint8Array(head.length + (opts.pad ?? 0) + tail.length);
+	out.set(head, 0);
+	out.fill(0x55, head.length, head.length + (opts.pad ?? 0));
+	out.set(tail, head.length + (opts.pad ?? 0));
+	return out;
+}
