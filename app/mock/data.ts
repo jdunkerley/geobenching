@@ -39,22 +39,6 @@ export const myBenches: MyBench[] = [
   { id: "m4", note: null, status: "rejected", reason: "The photo appears to contain inappropriate content.", added: "2026-10-12", hue: 0 },
 ];
 
-export interface QueueItem {
-  id: string;
-  ownerName: string;
-  note: string | null;
-  heldBecause: string;
-  reports: string[];
-  added: string;
-  hue: number;
-}
-
-export const queue: QueueItem[] = [
-  { id: "q1", ownerName: "Sam", note: "Outside the café", heldBecause: "The photo may show people or number plates, so it is waiting for review.", reports: [], added: "2026-11-17", hue: 20 },
-  { id: "q2", ownerName: "Jo", note: "My favourite", heldBecause: "We could not see a bench in the photo, so it is waiting for review.", reports: [], added: "2026-11-16", hue: 280 },
-  { id: "q3", ownerName: "Tom", note: "Canal-side, watch for cyclists.", heldBecause: "Reported by users.", reports: ["This is someone's front garden", "Not a public bench"], added: "2026-11-15", hue: 60 },
-];
-
 export function formatMonth(added: string): string {
   const [year, month] = added.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });

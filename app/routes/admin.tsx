@@ -1,21 +1,120 @@
 import { CheckIcon, CircleCheckIcon, EllipsisIcon, FlagIcon, ShieldAlertIcon, UserXIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useFetcher } from "react-router";
+import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
+import { approveBench, banUser, rejectBench } from "~/.server/lifecycle";
+import { listQueue, type QueueItem } from "~/.server/reports";
 import { AppHeader } from "~/components/app-header";
-import { BenchPhoto } from "~/components/bench-photo";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardFooter, CardPanel } from "~/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
-import { queue as initialQueue } from "~/mock/data";
+import type { Route } from "./+types/admin";
 
 export function meta() {
   return [{ title: "Review queue · GeoBenching" }];
 }
 
-export default function Admin() {
-  const [queue, setQueue] = useState(initialQueue);
-  const remove = (id: string) => setQueue((current) => current.filter((item) => item.id !== id));
+export async function loader({ context }: Route.LoaderArgs) {
+  requireAdmin(context);
+  return { queue: await listQueue(bindings().DB) };
+}
+
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const admin = requireAdmin(context);
+  const env = bindings();
+  const form = await request.formData();
+  const text = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" && value ? value : null;
+  };
+  const benchId = text("benchId");
+  const userId = text("userId");
+
+  switch (text("intent")) {
+    case "approve":
+      if (!benchId) break;
+      await approveBench(env.DB, benchId);
+      return { ok: true };
+    case "reject":
+      if (!benchId) break;
+      await rejectBench(env.DB, env.PHOTOS, benchId);
+      return { ok: true };
+    case "ban":
+      if (!userId || userId === admin.id) break;
+      await banUser(env.DB, env.PHOTOS, userId);
+      return { ok: true };
+  }
+  return Response.json({ message: "That action could not be carried out." }, { status: 400 });
+}
+
+function QueueCard({ item }: { item: QueueItem }) {
+  const fetcher = useFetcher();
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "approve" | "reject" | "ban") =>
+    fetcher.submit({ intent, benchId: item.id, userId: item.ownerId }, { method: "post" });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <a href={`/photos/${item.photoKey}/main`} target="_blank" rel="noopener">
+          <img src={`/photos/${item.photoKey}/main`} alt="Submitted bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+        </a>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">{item.note ?? "No note"}</p>
+            <p className="text-muted-foreground text-sm">Added by {item.ownerName}</p>
+          </div>
+          <Menu>
+            <MenuTrigger render={<Button aria-label="More actions" size="icon" variant="ghost" />}>
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem variant="destructive" disabled={busy} onClick={() => send("ban")}>
+                <UserXIcon />
+                Ban {item.ownerName} and reject all their benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+
+        {item.reportReasons.length > 0 ? (
+          <Alert variant="error">
+            <FlagIcon />
+            <AlertTitle>{item.reportReasons.length === 1 ? "Reported once" : `Reported ${item.reportReasons.length} times`}</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc ps-4">
+                {item.reportReasons.map((reason, index) => (
+                  <li key={index}>{reason}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert variant="warning">
+            <ShieldAlertIcon />
+            <AlertTitle>Held by the automated check</AlertTitle>
+            <AlertDescription>{item.moderationReason ?? "No reason was recorded."}</AlertDescription>
+          </Alert>
+        )}
+      </CardPanel>
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button variant="destructive-outline" disabled={busy} onClick={() => send("reject")}>
+          <XIcon />
+          Reject
+        </Button>
+        <Button disabled={busy} onClick={() => send("approve")}>
+          <CheckIcon />
+          Approve
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+export default function Admin({ loaderData }: Route.ComponentProps) {
+  const { queue } = loaderData;
 
   return (
     <div className="min-h-dvh">
@@ -38,60 +137,7 @@ export default function Admin() {
         )}
 
         {queue.map((item) => (
-          <Card key={item.id}>
-            <CardPanel className="flex flex-col gap-3">
-              <BenchPhoto hue={item.hue} className="aspect-4/3 w-full" />
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-medium">{item.note ?? "No note"}</p>
-                  <p className="text-muted-foreground text-sm">
-                    Added by {item.ownerName}, {item.added}
-                  </p>
-                </div>
-                <Menu>
-                  <MenuTrigger render={<Button aria-label="More actions" size="icon" variant="ghost" />}>
-                    <EllipsisIcon />
-                  </MenuTrigger>
-                  <MenuPopup align="end">
-                    <MenuItem variant="destructive" onClick={() => remove(item.id)}>
-                      <UserXIcon />
-                      Ban {item.ownerName} and reject all their benches
-                    </MenuItem>
-                  </MenuPopup>
-                </Menu>
-              </div>
-
-              {item.reports.length > 0 ? (
-                <Alert variant="error">
-                  <FlagIcon />
-                  <AlertTitle>Reported {item.reports.length} times</AlertTitle>
-                  <AlertDescription>
-                    <ul className="list-disc ps-4">
-                      {item.reports.map((reason) => (
-                        <li key={reason}>{reason}</li>
-                      ))}
-                    </ul>
-                  </AlertDescription>
-                </Alert>
-              ) : (
-                <Alert variant="warning">
-                  <ShieldAlertIcon />
-                  <AlertTitle>Held by the automated check</AlertTitle>
-                  <AlertDescription>{item.heldBecause}</AlertDescription>
-                </Alert>
-              )}
-            </CardPanel>
-            <CardFooter className="grid grid-cols-2 gap-2">
-              <Button variant="destructive-outline" onClick={() => remove(item.id)}>
-                <XIcon />
-                Reject
-              </Button>
-              <Button onClick={() => remove(item.id)}>
-                <CheckIcon />
-                Approve
-              </Button>
-            </CardFooter>
-          </Card>
+          <QueueCard key={item.id} item={item} />
         ))}
       </main>
     </div>
