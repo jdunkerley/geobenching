@@ -1,4 +1,5 @@
 import type { Moderator, Verdict } from '../types';
+import { toBase64 } from './base64';
 import { parseVerdict } from './parse';
 
 const MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
@@ -9,14 +10,6 @@ const PROMPT =
 	'"isBench" (a bench or similar public seat is the main subject), ' +
 	'"unsafe" (nudity, sexual content, violence, gore, hateful symbols or anything unsuitable for a general audience), ' +
 	'"hasPeopleOrPlates" (a recognisable human face or a readable vehicle number plate is visible).';
-
-function toBase64(bytes: Uint8Array): string {
-	let binary = '';
-	for (let i = 0; i < bytes.length; i += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	}
-	return btoa(binary);
-}
 
 const SCHEMA = {
 	type: 'object',
@@ -48,10 +41,15 @@ export class WorkersAiModerator implements Moderator {
 			max_tokens: 100,
 			temperature: 0
 		} as never);
-		const timeout = new Promise<never>((_, reject) =>
-			setTimeout(() => reject(new Error('Moderation timed out')), TIMEOUT_MS)
-		);
-		const result = (await Promise.race([request, timeout])) as { response?: unknown };
-		return parseVerdict(result.response);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error('Moderation timed out')), TIMEOUT_MS);
+		});
+		try {
+			const result = (await Promise.race([request, timeout])) as { response?: unknown };
+			return parseVerdict(result.response);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 }
