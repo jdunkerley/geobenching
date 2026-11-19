@@ -2,7 +2,7 @@ import { CameraIcon, ImageOffIcon, Trash2Icon } from "lucide-react";
 import { data, Link, redirect, useFetcher, useSubmit } from "react-router";
 import { clear, sessionCookie } from "~/.server/auth/cookies";
 import { setDisplayName } from "~/.server/auth/users";
-import { listByUser } from "~/.server/benches";
+import { getBench, listByUser } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireSignedIn } from "~/.server/guard";
 import { deleteAccount, removeBench } from "~/.server/lifecycle";
 import { AppHeader } from "~/components/app-header";
@@ -55,13 +55,15 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   switch (form.get("intent")) {
     case "rename": {
+      if (user.banned) return data({ error: "This account has been suspended." }, { status: 403 });
       const name = form.get("displayName");
       const result = await setDisplayName(env.DB, user.id, typeof name === "string" ? name : "");
       return result.ok ? { saved: true } : data({ error: result.error }, { status: 400 });
     }
     case "deleteBench": {
       const id = form.get("benchId");
-      if (typeof id !== "string" || !(await removeBench(env.DB, env.PHOTOS, id, user))) {
+      const bench = typeof id === "string" ? await getBench(env.DB, id) : null;
+      if (!bench || bench.userId !== user.id || !(await removeBench(env.DB, env.PHOTOS, bench.id, user))) {
         return data({ error: "Bench not found." }, { status: 404 });
       }
       return { deleted: true };
@@ -105,6 +107,7 @@ function ConfirmDelete({ trigger, title, description, action, onConfirm }: { tri
 function BenchRow({ bench }: { bench: Bench }) {
   const fetcher = useFetcher();
   const status = STATUS[bench.status];
+  const failure = (fetcher.data as { error?: string } | undefined)?.error;
   return (
     <li className="flex gap-3 py-4">
       {bench.photoKey ? (
@@ -122,6 +125,7 @@ function BenchRow({ bench }: { bench: Bench }) {
         </div>
         <p className="truncate font-medium text-sm">{bench.note ?? "No note"}</p>
         {bench.reason && <p className="text-muted-foreground text-sm">{bench.reason}</p>}
+        {failure && <p className="text-destructive-foreground text-sm">{failure}</p>}
       </div>
       <ConfirmDelete
         trigger={
