@@ -56,6 +56,15 @@ export function formatBox(box: Box): string {
   return [box.w, box.s, box.e, box.n].map((x) => x.toFixed(2)).join(",");
 }
 
+/** Reads "lat,lng" (as in `/?at=`), or null if it is missing, malformed or out of range. */
+export function parseCentre(raw: string | null): { lat: number; lng: number } | null {
+  const parts = raw?.split(",").map((part) => (part.trim() === "" ? Number.NaN : Number(part))) ?? [];
+  if (parts.length !== 2 || !parts.every(Number.isFinite)) return null;
+  const [lat, lng] = parts;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
 const span = (box: Box) => (box.e >= box.w ? box.e - box.w : box.e - box.w + 360);
 
 /** Whether `inner` lies entirely inside `outer`, allowing for boxes across the antimeridian. */

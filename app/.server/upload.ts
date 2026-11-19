@@ -32,6 +32,8 @@ export type UploadResult =
 	| { kind: 'created'; benchId: string; status: BenchStatus; message: string }
 	| { kind: 'error'; httpStatus: 400 | 429 | 500; message: string; resetAt?: number };
 
+const roundCoordinate = (degrees: number) => Math.round(degrees * 100_000) / 100_000;
+
 const bad = (message: string): UploadResult => ({ kind: 'error', httpStatus: 400, message });
 
 const MESSAGES: Record<BenchStatus, string> = {
@@ -60,6 +62,9 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 		return { kind: 'error', httpStatus: 429, message: 'You have reached the daily upload limit.', resetAt: limit.resetAt };
 	}
 
+	// 5 decimal places is about 1 m: enough to find the bench, without publishing device precision.
+	const lat = roundCoordinate(input.lat);
+	const lng = roundCoordinate(input.lng);
 	const benchId = crypto.randomUUID();
 	const photoKey = crypto.randomUUID();
 	try {
@@ -72,7 +77,7 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	}
 
 	try {
-		await insertBench(deps.db, { id: benchId, userId: user.id, lat: input.lat, lng: input.lng, note, photoKey, now });
+		await insertBench(deps.db, { id: benchId, userId: user.id, lat, lng, note, photoKey, now });
 	} catch (error) {
 		console.error('Could not insert bench', error);
 		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));

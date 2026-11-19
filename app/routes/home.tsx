@@ -1,11 +1,12 @@
 import { CameraIcon, FlagIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { AppHeader } from "~/components/app-header";
 import { BenchMap, type BenchSummary } from "~/components/bench-map";
 import { Button } from "~/components/ui/button";
 import { Drawer, DrawerDescription, DrawerFooter, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from "~/components/ui/drawer";
 import { Textarea } from "~/components/ui/textarea";
+import { parseCentre } from "~/lib/bbox";
 import { formatMonth } from "~/lib/format";
 import { useUser } from "~/lib/session";
 
@@ -17,6 +18,8 @@ type ReportState = "closed" | "open" | "sending" | "sent" | "failed";
 
 export default function Home() {
   const signedIn = useUser() !== null;
+  const [searchParams] = useSearchParams();
+  const initialCentre = parseCentre(searchParams.get("at"));
   const [selected, setSelected] = useState<BenchSummary | null>(null);
   const [report, setReport] = useState<ReportState>("closed");
   const [reason, setReason] = useState("");
@@ -46,7 +49,7 @@ export default function Home() {
     <div className="relative h-dvh w-full overflow-hidden">
       <AppHeader floating />
 
-      <BenchMap selectedId={selected?.id ?? null} onSelect={select} />
+      <BenchMap selectedId={selected?.id ?? null} onSelect={select} initialCentre={initialCentre} />
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {signedIn ? (

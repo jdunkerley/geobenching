@@ -6,6 +6,8 @@ import { LIMITS, createBench } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
 
 const bad = (message: string) => Response.json({ message }, { status: 400 });
+/** Both photos at their limits plus the form fields fit well inside this. */
+const MAX_BODY_BYTES = 2_000_000;
 
 export async function loader({ request }: Route.LoaderArgs) {
   const box = parseBbox(new URL(request.url).searchParams.get("bbox"));
@@ -30,7 +32,15 @@ export async function action({ request, context }: Route.ActionArgs) {
   const user = requireUser(context);
   const env = bindings();
 
-  const form = await request.formData();
+  // Refuse an oversized body before buffering it. Without the header, the per-file limits below still apply.
+  const length = Number(request.headers.get("content-length"));
+  if (length > MAX_BODY_BYTES) return bad("The upload is too large.");
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return bad("The upload could not be read.");
+  }
   const main = form.get("main");
   const thumb = form.get("thumb");
   if (!(main instanceof File) || !(thumb instanceof File)) return bad("Photo missing.");

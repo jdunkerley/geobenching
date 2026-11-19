@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contains, formatBox, paddedBox, visibleBox } from '../app/lib/bbox';
+import { contains, formatBox, paddedBox, parseCentre, visibleBox } from '../app/lib/bbox';
 
 describe('visibleBox', () => {
 	it('wraps longitudes and clamps latitudes', () => {
@@ -41,6 +41,18 @@ describe('paddedBox', () => {
 describe('formatBox', () => {
 	it('writes w,s,e,n with 2 decimal places', () => {
 		expect(formatBox({ w: -0.14, s: 51.49, e: -0.09, n: 51.52 })).toBe('-0.14,51.49,-0.09,51.52');
+	});
+});
+
+describe('parseCentre', () => {
+	it('reads lat,lng', () => {
+		expect(parseCentre('51.50101,-0.14189')).toEqual({ lat: 51.50101, lng: -0.14189 });
+		expect(parseCentre(' -90 , 180 ')).toEqual({ lat: -90, lng: 180 });
+	});
+	it('ignores missing, malformed and out-of-range values', () => {
+		for (const raw of [null, '', '51.5', '51.5,', ',0', '51.5,-0.1,3', 'a,b', 'NaN,0', 'Infinity,0', '91,0', '0,-181']) {
+			expect(parseCentre(raw)).toBeNull();
+		}
 	});
 });
 

@@ -1,7 +1,7 @@
 import { decodeIdToken } from "arctic";
 import { redirect } from "react-router";
 import { clear, oauthStateCookie, oauthVerifierCookie, sessionCookie } from "~/.server/auth/cookies";
-import { googleClient } from "~/.server/auth/google";
+import { googleClient, isSignInConfigured } from "~/.server/auth/google";
 import { createSession } from "~/.server/auth/session";
 import { upsertGoogleUser } from "~/.server/auth/users";
 import { bindings } from "~/.server/guard";
@@ -11,7 +11,15 @@ const failed = () => new Response("Sign-in failed. Please try again.", { status:
 
 export async function loader({ request }: Route.LoaderArgs) {
   const env = bindings();
+  if (!isSignInConfigured(env)) throw new Response("Sign-in is not configured.", { status: 500 });
   const url = new URL(request.url);
+  // Google sends ?error=... when the user cancels or the request is refused: go back to the map.
+  if (url.searchParams.has("error")) {
+    const headers = new Headers();
+    headers.append("Set-Cookie", await clear(oauthStateCookie));
+    headers.append("Set-Cookie", await clear(oauthVerifierCookie));
+    return redirect("/", { headers });
+  }
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const cookieHeader = request.headers.get("Cookie");

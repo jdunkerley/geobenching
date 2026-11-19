@@ -24,7 +24,17 @@ const EMPTY = { type: "FeatureCollection" as const, features: [] };
 const MAX_FEATURES = 2000;
 const selectedFilter = (id: string | null) => ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
 
-export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; onSelect: (bench: BenchSummary) => void }) {
+export function BenchMap({
+  selectedId,
+  onSelect,
+  initialCentre,
+}: {
+  selectedId: string | null;
+  onSelect: (bench: BenchSummary) => void;
+  /** Where to open instead of the UK view, for example a bench just added. Read once, when the map is created. */
+  initialCentre?: { lat: number; lng: number } | null;
+}) {
+  const initialCentreRef = useRef(initialCentre);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
   const onSelectRef = useRef(onSelect);
@@ -42,11 +52,12 @@ export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; 
       const lib = await loadMapLibre();
       if (cancelled || !containerRef.current) return;
 
+      const centre = initialCentreRef.current;
       const m = new lib.Map({
         container: containerRef.current,
         style: STYLE_URL,
-        center: [-2, 54],
-        zoom: 5,
+        center: centre ? [centre.lng, centre.lat] : [-2, 54],
+        zoom: centre ? 16 : 5,
         attributionControl: { compact: true },
       });
       map = m;

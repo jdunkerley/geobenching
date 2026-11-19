@@ -195,6 +195,13 @@ describe('createBench', () => {
 		expect(await slots()).toBe(3);
 	});
 
+	it('stores coordinates rounded to 5 decimal places', async () => {
+		const user = await makeUser();
+		const result = await createBench(deps(), user, input({ lat: 51.123456789, lng: -0.987654321 }));
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(await getBench(env.DB, result.benchId)).toMatchObject({ lat: 51.12346, lng: -0.98765 });
+	});
+
 	it('returns 500 and creates no row when storage fails', async () => {
 		const user = await makeUser();
 		const brokenBucket = {

@@ -80,7 +80,7 @@ export default function Add() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string | null } | null>(null);
+  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string | null; at?: Position } | null>(null);
 
   useEffect(() => () => void (photoUrl && URL.revokeObjectURL(photoUrl)), [photoUrl]);
 
@@ -123,7 +123,7 @@ export default function Add() {
       const res = await fetch("/api/benches", { method: "POST", body: form });
       const body = (await res.json().catch(() => ({}))) as { message?: string; status?: "published" | "pending" | "rejected"; resetAt?: number };
       if (res.ok && body.status) {
-        setOutcome({ kind: body.status, detail: body.status === "published" ? null : (body.message ?? null) });
+        setOutcome({ kind: body.status, detail: body.status === "published" ? null : (body.message ?? null), at: pin });
       } else if (res.status === 429) {
         const when = body.resetAt
           ? new Date(body.resetAt).toLocaleString("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit" })
@@ -142,6 +142,11 @@ export default function Add() {
 
   if (outcome) {
     const result = OUTCOMES[outcome.kind];
+    // Published and pending benches open the map on their own location.
+    const mapLink =
+      outcome.at && (outcome.kind === "published" || outcome.kind === "pending")
+        ? `/?at=${outcome.at.lat.toFixed(5)},${outcome.at.lng.toFixed(5)}`
+        : "/";
     return (
       <div className="min-h-dvh">
         <AppHeader title="Add a bench" />
@@ -154,7 +159,7 @@ export default function Add() {
             </EmptyHeader>
             <EmptyContent>
               <div className="flex gap-2">
-                <Button render={<Link to="/" />}>Back to the map</Button>
+                <Button render={<Link to={mapLink} />}>Back to the map</Button>
                 {outcome.kind !== "limit" && (
                   <Button variant="outline" render={<Link to="/add" reloadDocument />}>
                     Add another
@@ -171,7 +176,7 @@ export default function Add() {
   return (
     <div className="min-h-dvh pb-28">
       <AppHeader title="Add a bench" />
-      <input ref={fileInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPick} />
+      <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={onPick} />
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-5">
         <section className="flex flex-col gap-2">

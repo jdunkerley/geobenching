@@ -14,6 +14,7 @@ function contentSecurityPolicy(nonce: string): string {
     `img-src 'self' data: blob: ${TILES}`,
     `connect-src 'self' ${TILES}`,
     "worker-src 'self' blob:",
+    "object-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { redirect, type RouterContextProvider } from 'react-router';
+import { redirectDocument, type RouterContextProvider } from 'react-router';
 import { userContext } from './context';
 import { isSameOrigin } from './input';
 import type { User } from './types';
@@ -25,7 +25,8 @@ export function currentUser(context: Context): User | null {
 /** For pages. Sends signed-out visitors to Google. Banned users are let through so they can delete their account. */
 export function requireSignedIn(context: Context): User {
 	const user = currentUser(context);
-	if (!user) throw redirect('/auth/google');
+	// A full page load, so a client-side navigation with an expired session still reaches Google.
+	if (!user) throw redirectDocument('/auth/google');
 	return user;
 }
 
