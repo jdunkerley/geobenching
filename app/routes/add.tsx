@@ -10,7 +10,7 @@ import { Button } from "~/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Textarea } from "~/components/ui/textarea";
-import { prepareImages, readGps } from "~/lib/image";
+import { PhotoError, prepareImages, readGps } from "~/lib/image";
 import type { Route } from "./+types/add";
 
 export function meta() {
@@ -68,6 +68,9 @@ function devicePosition(): Promise<Position | null> {
 
 export default function Add() {
   const fileInput = useRef<HTMLInputElement>(null);
+  const pickCount = useRef(0);
+  const placedByHand = useRef(false);
+  const submitting = useRef(false);
 
   const [file, setFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -83,22 +86,30 @@ export default function Add() {
 
   async function onPick(event: React.ChangeEvent<HTMLInputElement>) {
     const picked = event.target.files?.[0];
+    event.target.value = "";
     if (!picked) return;
+    const thisPick = ++pickCount.current;
+    placedByHand.current = false;
     setFile(picked);
     setPhotoUrl(URL.createObjectURL(picked));
+    setPin(null);
+    setSource(null);
     setError(null);
     setLocating(true);
     const fromPhoto = await readGps(picked);
-    const found = fromPhoto ?? (await devicePosition());
+    if (pickCount.current !== thisPick) return;
+    const found = fromPhoto ?? (placedByHand.current ? null : await devicePosition());
+    if (pickCount.current !== thisPick) return;
     setLocating(false);
-    if (found) {
+    if (found && !placedByHand.current) {
       setPin(found);
       setSource(fromPhoto ? "photo" : "device");
     }
   }
 
   async function submit() {
-    if (!file || !pin) return;
+    if (!file || !pin || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -122,8 +133,9 @@ export default function Add() {
         setError(body.message ?? "Something went wrong. Please try again.");
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
+      setError(caught instanceof PhotoError ? caught.message : "Something went wrong. Please try again.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -205,6 +217,7 @@ export default function Add() {
             <PinPicker
               pin={pin}
               onPinChange={(next) => {
+                placedByHand.current = true;
                 setPin(next);
                 setSource("manual");
               }}

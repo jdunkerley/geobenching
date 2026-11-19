@@ -64,6 +64,10 @@ export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinCha
 
   useEffect(() => {
     if (pin) place(pin);
+    else {
+      markerRef.current?.remove();
+      markerRef.current = null;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin?.lat, pin?.lng]);
 
