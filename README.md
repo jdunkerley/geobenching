@@ -28,7 +28,11 @@ The Workers AI binding is remote-only, so `npm run dev` needs a Cloudflare login
 
 ## Deploy
 
-`npm run deploy`. Apply new migrations first with `npx wrangler d1 migrations apply geobenching --remote`.
+Every push to `main` deploys automatically: once the checks and the secret scan pass, GitHub Actions applies any new D1 migrations and then deploys the Worker. It needs two repository secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+Migrations are applied before the new code goes live, so each one must work with the version already running (add columns and tables; do not rename or drop in the same release).
+
+To deploy by hand: `npx wrangler d1 migrations apply geobenching --remote`, then `npm run deploy`.
 
 ## Before going live
 
