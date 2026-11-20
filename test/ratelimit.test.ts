@@ -116,4 +116,24 @@ describe('upload limit', () => {
 		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>();
 		expect(left!.n).toBe(0);
 	});
+
+	it('takes no slot when the account is deleted between the lookup and the reservation', async () => {
+		const user = await makeUser();
+		const key = (await subjectKeyOfUser(env.DB, user.id))!;
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						await deleteAccount(env.DB, env.PHOTOS, user.id);
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		expect(await reserveUpload(db, user.id, Date.now())).toEqual({ ok: false, reason: 'no_owner' });
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>();
+		expect(left!.n).toBe(0);
+	});
 });

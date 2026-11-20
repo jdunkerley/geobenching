@@ -199,7 +199,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A signed-in user can report a published bench once. Two reports return it to `pending`.
 - A report from an admin returns it to `pending` at once. This is the admin take-down route.
 - In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
-- Approval only works on a bench that is still `pending`, so a stale approve cannot republish something another admin just rejected.
+- Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
 
 ## Security and privacy
 
@@ -217,7 +217,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 ## Testing
 
-- `npm test` runs 138 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- `npm test` runs 141 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
 - Route modules have no automated tests of their own; they only parse input and call the tested server modules.
 

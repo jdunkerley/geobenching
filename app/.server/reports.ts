@@ -44,8 +44,27 @@ export async function reportBench(
 	return mine ? 'already_reported' : 'not_found';
 }
 
+/**
+ * Identifies one stay in the review queue: the reason it is held plus how many reports it has and when the
+ * newest arrived. Every route back into the queue changes at least one of these, so an approval made from a
+ * page loaded during an earlier stay no longer matches. Written for a `benches` row aliased as `b`.
+ */
+export const QUEUE_REVISION = `COALESCE(b.moderation_reason, '') || '|' ||
+	(SELECT COUNT(*) FROM reports r WHERE r.bench_id = b.id) || '|' ||
+	COALESCE((SELECT MAX(r.created_at) FROM reports r WHERE r.bench_id = b.id), 0)`;
+
+/** The current queue revision of one bench, or an empty string if it does not exist. */
+export async function queueRevision(db: D1Database, benchId: string): Promise<string> {
+	const row = await db
+		.prepare(`SELECT ${QUEUE_REVISION} AS revision FROM benches b WHERE b.id = ?`)
+		.bind(benchId)
+		.first<{ revision: string }>();
+	return row?.revision ?? '';
+}
+
 export interface QueueItem {
 	id: string;
+	revision: string;
 	photoKey: string;
 	note: string | null;
 	moderationReason: string | null;
@@ -57,16 +76,25 @@ export interface QueueItem {
 export async function listQueue(db: D1Database): Promise<QueueItem[]> {
 	const benches = await db
 		.prepare(
-			`SELECT b.id, b.photo_key, b.note, b.moderation_reason, b.user_id, u.display_name
+			`SELECT b.id, b.photo_key, b.note, b.moderation_reason, b.user_id, u.display_name, ${QUEUE_REVISION} AS revision
 			 FROM benches b JOIN users u ON u.id = b.user_id
 			 WHERE b.status = 'pending' ORDER BY b.created_at ASC`
 		)
-		.all<{ id: string; photo_key: string; note: string | null; moderation_reason: string | null; user_id: string; display_name: string }>();
+		.all<{
+			id: string;
+			photo_key: string;
+			note: string | null;
+			moderation_reason: string | null;
+			user_id: string;
+			display_name: string;
+			revision: string;
+		}>();
 	const reports = await db
 		.prepare(`SELECT r.bench_id, r.reason FROM reports r JOIN benches b ON b.id = r.bench_id WHERE b.status = 'pending'`)
 		.all<{ bench_id: string; reason: string }>();
 	return benches.results.map((b) => ({
 		id: b.id,
+		revision: b.revision,
 		photoKey: b.photo_key,
 		note: b.note,
 		moderationReason: b.moderation_reason,

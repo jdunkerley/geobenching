@@ -37,9 +37,11 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [check, secrets]
     runs-on: ubuntu-latest
+    # One deploy at a time, and every waiting run keeps its place. With the default queue a newer run
+    # replaces the one already waiting, so an older commit could displace the newest and then skip itself.
     concurrency:
       group: deploy-production
-      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

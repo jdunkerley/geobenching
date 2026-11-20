@@ -1,5 +1,6 @@
 import { deleteBenchRow, getBench, setBenchStatus } from './benches';
 import { deletePhotos } from './photos';
+import { QUEUE_REVISION } from './reports';
 import { subjectKeyFor } from './subject';
 import type { User } from './types';
 
@@ -21,15 +22,27 @@ export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: str
 	return true;
 }
 
-/** Only a pending bench can be approved; reports are cleared only if the status actually changed. */
-export async function approveBench(db: D1Database, benchId: string): Promise<void> {
-	// One transaction, reports first: a report filed just after the bench goes live again is kept.
-	await db.batch([
+const APPROVING = '__approving__';
+
+/**
+ * Publishes a bench that is still in the queue exactly as the admin saw it. `revision` comes from the queue
+ * page (see QUEUE_REVISION): if the bench has left the queue, or left and come back with new reports since
+ * that page was loaded, nothing changes and false is returned. Old reports are cleared in the same
+ * transaction, so a report filed just after the bench goes live again is kept.
+ */
+export async function approveBench(db: D1Database, benchId: string, revision: string): Promise<boolean> {
+	const marked = "status = 'pending' AND moderation_reason = ?";
+	const results = await db.batch([
+		// Claim the bench first; the next two statements only act on a bench this call has claimed.
 		db
-			.prepare("DELETE FROM reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND status = 'pending')")
-			.bind(benchId),
-		db.prepare("UPDATE benches SET status = 'published', moderation_reason = NULL WHERE id = ? AND status = 'pending'").bind(benchId)
+			.prepare(`UPDATE benches AS b SET moderation_reason = ?1 WHERE b.id = ?2 AND b.status = 'pending' AND (${QUEUE_REVISION}) = ?3`)
+			.bind(APPROVING, benchId, revision),
+		db
+			.prepare(`DELETE FROM reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND ${marked.replace('?', '?2')})`)
+			.bind(benchId, APPROVING),
+		db.prepare(`UPDATE benches SET status = 'published', moderation_reason = NULL WHERE id = ? AND ${marked}`).bind(benchId, APPROVING)
 	]);
+	return results[2].meta.changes > 0;
 }
 
 export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: string): Promise<void> {

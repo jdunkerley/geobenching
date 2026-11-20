@@ -46,10 +46,21 @@ export async function action({ request, context }: Route.ActionArgs) {
   const benchId = text("benchId");
 
   switch (text("intent")) {
-    case "approve":
-      if (!benchId) break;
-      await approveBench(env.DB, benchId);
+    case "approve": {
+      const revision = text("revision");
+      if (!benchId || !revision) break;
+      // False means the bench changed after this page was loaded, for example new reports arrived.
+      if (!(await approveBench(env.DB, benchId, revision))) {
+        return Response.json(
+          {
+            message:
+              "This bench has changed since the page loaded. Reload and review it again.",
+          },
+          { status: 409 },
+        );
+      }
       return { ok: true };
+    }
     case "reject":
       if (!benchId) break;
       await rejectBench(env.DB, env.PHOTOS, benchId);
@@ -72,7 +83,10 @@ function QueueCard({ item }: { item: QueueItem }) {
   const message = (fetcher.data as { message?: string } | undefined)?.message;
   const busy = fetcher.state !== "idle";
   const send = (intent: "approve" | "reject" | "ban") =>
-    fetcher.submit({ intent, benchId: item.id }, { method: "post" });
+    fetcher.submit(
+      { intent, benchId: item.id, revision: item.revision },
+      { method: "post" },
+    );
 
   return (
     <Card>

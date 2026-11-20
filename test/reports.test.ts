@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { getBench, insertBench, setBenchStatus } from '../app/.server/benches';
 import { approveBench } from '../app/.server/lifecycle';
-import { listQueue, reportBench } from '../app/.server/reports';
+import { listQueue, queueRevision, reportBench } from '../app/.server/reports';
 import { makeUser } from './helpers';
 
 async function published() {
@@ -61,15 +61,27 @@ describe('reportBench', () => {
 		expect(item.reportReasons.sort()).toEqual(['Reason A', 'Reason B']);
 	});
 
-	it('does not take a bench down again on a count that an approval has cleared', async () => {
+	it('counts the threshold inside its own transaction, after an approval that cleared earlier reports', async () => {
 		const { id } = await published();
-		// Two reports reach the threshold and take the bench down; an admin approves it, which clears them.
-		await reportBench(env.DB, id, await makeUser(), 'a');
-		await reportBench(env.DB, id, await makeUser(), 'b');
-		expect((await getBench(env.DB, id))!.status).toBe('pending');
-		await approveBench(env.DB, id);
-		// One fresh report is below the threshold again, so the bench stays up.
-		expect(await reportBench(env.DB, id, await makeUser(), 'c')).toBe('reported');
+		await reportBench(env.DB, id, await makeUser(), 'first');
+		// While the second report is in flight, the bench is taken down and approved, which clears the first report.
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						await setBenchStatus(env.DB, id, 'pending', 'Reported by users.');
+						expect(await approveBench(env.DB, id, await queueRevision(env.DB, id))).toBe(true);
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		expect(await reportBench(db, id, await makeUser(), 'second')).toBe('reported');
+		// Only the second report exists now, so the bench is below the threshold and stays up.
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(id).first<{ n: number }>();
+		expect(left!.n).toBe(1);
 		expect((await getBench(env.DB, id))!.status).toBe('published');
 	});
 

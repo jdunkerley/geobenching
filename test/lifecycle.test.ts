@@ -6,7 +6,7 @@ import { getBench, listByUser } from '../app/.server/benches';
 import { approveBench, banBenchOwner, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
-import { reportBench } from '../app/.server/reports';
+import { queueRevision, reportBench } from '../app/.server/reports';
 import { subjectKeyFor } from '../app/.server/subject';
 import type { User } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
@@ -69,7 +69,7 @@ describe('lifecycle', () => {
 		const bench = await upload(owner);
 		await reportBench(env.DB, bench.id, await makeUser(), 'a');
 		await reportBench(env.DB, bench.id, await makeUser(), 'b');
-		await approveBench(env.DB, bench.id);
+		await approveBench(env.DB, bench.id, await queueRevision(env.DB, bench.id));
 		expect((await getBench(env.DB, bench.id))!).toMatchObject({ status: 'published', moderationReason: null });
 		const reports = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(bench.id).first<{ n: number }>();
 		expect(reports!.n).toBe(0);
@@ -135,14 +135,14 @@ describe('lifecycle', () => {
 		const owner = await makeUser();
 		const rejected = await upload(owner);
 		await rejectBench(env.DB, env.PHOTOS, rejected.id);
-		await approveBench(env.DB, rejected.id);
+		await approveBench(env.DB, rejected.id, await queueRevision(env.DB, rejected.id));
 		expect((await getBench(env.DB, rejected.id))!.status).toBe('rejected');
 
 		const live = await upload(owner);
-		await approveBench(env.DB, live.id);
+		await approveBench(env.DB, live.id, await queueRevision(env.DB, live.id));
 		expect((await getBench(env.DB, live.id))!.status).toBe('published');
 		await reportBench(env.DB, live.id, await makeUser(), 'a');
-		await approveBench(env.DB, live.id);
+		await approveBench(env.DB, live.id, await queueRevision(env.DB, live.id));
 		const reports = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(live.id).first<{ n: number }>();
 		expect(reports!.n).toBe(1);
 	});
@@ -217,7 +217,7 @@ describe('lifecycle', () => {
 		const reporter = await makeUser();
 		const bench = await upload(owner);
 		expect(await reportBench(env.DB, bench.id, reporter, 'Not a bench')).toBe('reported');
-		await approveBench(env.DB, bench.id);
+		await approveBench(env.DB, bench.id, await queueRevision(env.DB, bench.id));
 		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(bench.id).first<{ n: number }>();
 		expect(left!.n).toBe(1);
 	});
@@ -265,5 +265,41 @@ describe('lifecycle', () => {
 		expect(lateKey).not.toBe('');
 		expect(await getPhoto(env.PHOTOS, lateKey, 'main')).toBeNull();
 		expect(await getPhoto(env.PHOTOS, lateKey, 'thumb')).toBeNull();
+	});
+
+	it('refuses an approval from a queue page loaded before the bench was reported again', async () => {
+		const owner = await makeUser();
+		const bench = await upload(owner, { ...CLEAN, isBench: false });
+		const seenByOldTab = await queueRevision(env.DB, bench.id);
+
+		// Approved from another tab, then reported twice and taken down again.
+		expect(await approveBench(env.DB, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
+		await reportBench(env.DB, bench.id, await makeUser(), 'a');
+		await reportBench(env.DB, bench.id, await makeUser(), 'b');
+		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+
+		// The old tab's Approve must not republish it or hide the new reports.
+		expect(await approveBench(env.DB, bench.id, seenByOldTab)).toBe(false);
+		expect((await getBench(env.DB, bench.id))!).toMatchObject({ status: 'pending', moderationReason: 'Reported by users.' });
+		const reports = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(bench.id).first<{ n: number }>();
+		expect(reports!.n).toBe(2);
+
+		// A reloaded page carries the current revision and can approve.
+		expect(await approveBench(env.DB, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
+		expect((await getBench(env.DB, bench.id))!).toMatchObject({ status: 'published', moderationReason: null });
+	});
+
+	it('gives every stay in the queue a different revision, including repeated admin takedowns', async () => {
+		const owner = await makeUser();
+		const bench = await upload(owner);
+		const seen = new Set<string>();
+		for (let i = 0; i < 2; i++) {
+			await reportBench(env.DB, bench.id, await makeUser({ role: 'admin' }), 'Takedown', Date.now() + i);
+			const revision = await queueRevision(env.DB, bench.id);
+			seen.add(revision);
+			expect(await approveBench(env.DB, bench.id, revision)).toBe(true);
+		}
+		expect(seen.size).toBe(2);
+		expect(await queueRevision(env.DB, 'no-such-bench')).toBe('');
 	});
 });

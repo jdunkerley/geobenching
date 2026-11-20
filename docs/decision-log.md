@@ -1,6 +1,6 @@
 # GeoBenching: decision log
 
-Last updated: 2026-11-20, after the first deploy and two rounds of council review on pull request 1.
+Last updated: 2026-11-20, after the first deploy and three rounds of council review on pull request 1.
 
 Decisions are in the order they were made. Sections 1 and 2 are decisions you made or approved. Sections 3 and 4 are decisions made on your behalf while the build ran unattended; each says what it costs if it is wrong, so you can reverse any of them.
 
@@ -96,6 +96,7 @@ Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These
 | 62 | Approving clears old reports and publishes in one transaction | A report filed just after approval could be erased | None |
 | 63 | The deploy job gives the Cloudflare token only to the two wrangler steps, and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
 | 64 | Round 2: the ban resolves the bench, its owner and the Google account in one query and tells the admin if there was nobody to ban; account deletion lists photos and deletes in one transaction; a report and its takedown are one transaction | Three remaining races between a slow request and a deletion, an upload or an approval | None |
+| 65 | Round 3: Approve carries a revision of what the admin saw and fails with "reload" if the bench has since changed; waiting deploys all keep their place in the queue | An old queue tab could republish a bench and hide new reports; a burst of pushes could drop the newest deploy | An admin with a stale page has to reload before approving |
 
 Left as designed: a library photo with no location data still takes its pin from the device's current position, shown with a "From your device" badge for the user to confirm.
 
