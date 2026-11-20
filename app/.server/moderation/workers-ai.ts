@@ -3,7 +3,8 @@ import { toBase64 } from './base64';
 import { parseVerdict } from './parse';
 
 const MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
-const TIMEOUT_MS = 20_000;
+// Measured on the live model: full-size photos took 40 to 65 seconds, thumbnails 8 to 22.
+const TIMEOUT_MS = 60_000;
 
 const PROMPT =
 	'You check photos submitted to a public map of outdoor benches. Reply with JSON only, with three booleans: ' +
