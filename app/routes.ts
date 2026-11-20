@@ -1,8 +1,14 @@
-import { type RouteConfig, index, route } from "@react-router/dev/routes";
+import { index, type RouteConfig, route } from "@react-router/dev/routes";
 
 export default [
   index("routes/home.tsx"),
   route("add", "routes/add.tsx"),
   route("me", "routes/me.tsx"),
   route("admin", "routes/admin.tsx"),
+  route("auth/google", "routes/auth.google.ts"),
+  route("auth/google/callback", "routes/auth.google.callback.ts"),
+  route("auth/logout", "routes/auth.logout.ts"),
+  route("api/benches", "routes/api.benches.ts"),
+  route("api/benches/:id/report", "routes/api.benches.report.ts"),
+  route("photos/:key/:size", "routes/photos.ts"),
 ] satisfies RouteConfig;

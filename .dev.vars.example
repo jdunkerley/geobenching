@@ -1,0 +1,4 @@
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-client-secret
+# Local development only: publishes every upload without calling Workers AI. Ignored in production builds.
+FAKE_MODERATION=1

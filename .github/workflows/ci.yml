@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Biome and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx biome ci
+      - run: npm run typecheck
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    name: Migrate and deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, secrets]
+    runs-on: ubuntu-latest
+    # One deploy at a time, and every waiting run keeps its place. With the default queue a newer run
+    # replaces the one already waiting, so an older commit could displace the newest and then skip itself.
+    concurrency:
+      group: deploy-production
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Runs are queued one at a time, so an older commit can reach this point after a newer one has
+      # deployed. Only the commit that is still the tip of main may migrate and deploy.
+      - name: Check this commit is still the tip of main
+        id: tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          # A failed or empty lookup must fail the job, not look like "main has moved on".
+          if [ -z "$tip" ]; then
+            echo "::error::Could not read the tip of main."
+            exit 1
+          fi
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping deploy: main has moved on to $tip."
+          fi
+      # The Cloudflare credentials are given to these two steps only, never to dependency install scripts.
+      # Migrations run first, so they must stay compatible with the version already live.
+      - name: Apply database migrations
+        if: steps.tip.outputs.current == 'true'
+        run: npx wrangler d1 migrations apply geobenching --remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy the Worker
+        if: steps.tip.outputs.current == 'true'
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

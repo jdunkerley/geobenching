@@ -4,11 +4,15 @@
 
 **Goal:** Build GeoBenching v1: signed-in users upload a geolocated bench photo from their phone, an automated check moderates it, and everyone can browse published benches on a map.
 
-**Architecture:** One SvelteKit app deployed as a Cloudflare Worker. All business logic lives in small server modules under `src/lib/server/` that take their dependencies (`D1Database`, `R2Bucket`, `Moderator`) as arguments, so they are tested directly inside the Workers runtime. Route files are thin wrappers that authenticate, parse input and call those modules.
+**Architecture:** One React Router (framework mode) app deployed as a Cloudflare Worker. All business logic lives in small server modules under `app/.server/` that take their dependencies (`D1Database`, `R2Bucket`, `Moderator`) as arguments, so they are tested directly inside the Workers runtime. Route modules are thin wrappers: their loaders and actions authenticate, parse input and call those modules.
 
-**Tech Stack:** SvelteKit (Svelte 5), `@sveltejs/adapter-cloudflare`, Cloudflare D1, R2 and Workers AI, `arctic` (Google OAuth), MapLibre GL JS with OpenFreeMap tiles, `exifr`, Vitest 4.1+ with `@cloudflare/vitest-plugin`.
+**Starting point:** The repo already contains the React Router scaffold and the approved design mockups: four screens (`app/routes/home.tsx`, `add.tsx`, `me.tsx`, `admin.tsx`) built with coss ui and driven by mock data in `app/mock/`. This plan builds the server side and then replaces the mock data in each screen with real loaders and actions. **Keep the approved look of each screen; change the data wiring, not the layout.** Screenshots of the approved designs are in `docs/mockups/`.
+
+**Tech Stack:** React Router 8 (framework mode, React 19), `@cloudflare/vite-plugin`, Tailwind v4, coss ui (components already copied into `app/components/ui/`), Cloudflare D1, R2 and Workers AI, `arctic` (Google OAuth), MapLibre GL JS 6 with OpenFreeMap tiles, `exifr`, Vitest 4.1+ with `@cloudflare/vitest-plugin`.
 
 **Spec:** `docs/superpowers/specs/2026-11-19-geobenching-design.md`. Read it before starting any task.
+
+**Status (2026-11-19):** Tasks 1 to 11 are complete on branch `build-v1`. Reviews changed the code in several places, so the code blocks below are no longer exact; `docs/decision-log.md` lists every change and `docs/architecture.md` describes the result. Task 12 (deploy) is outstanding and needs the repository owner. Two parts of Task 12 have changed: the README already exists, and the moderation trial from Task 6 Step 2 must be run first, including photos that should be refused. Its CPU fallback of moderating only the thumbnail would undo the decision to moderate both images.
 
 ## Global Constraints
 
@@ -20,23 +24,36 @@
 - Sessions last 30 days. Cookie name `session`, flags `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`.
 - An upload never becomes `published` without a moderation verdict.
 - Publicly exposed bench data: photo, location, note, display name, and month and year added (`YYYY-MM`). Never expose full timestamps or user ids.
-- Files under `src/lib/server/` must use relative imports only (no `$lib`, `$env` or `$app`), except `guard.ts`. The test runner does not load the SvelteKit plugin.
-- User-supplied text (notes, display names, report reasons) is only ever rendered through Svelte text interpolation or `textContent`. Never `{@html}` or `innerHTML`.
+- Files under `app/.server/` must use relative imports only (no `~/` alias). Only `guard.ts`, `context.ts` and `auth/cookies.ts` may import `react-router` or `cloudflare:workers`; the tests never import those three files. The test runner does not load the React Router plugin.
+- Every `action`, in pages and in resource routes, calls `requireSameOrigin(request)` first. Do not rely on a framework cross-site check.
+- User-supplied text (notes, display names, report reasons) is only ever rendered as React text children or through `textContent`. Never `dangerouslySetInnerHTML` or `innerHTML`.
 - Tests must not rely on a clean database. Create fresh users and benches with random ids in each test and assert only on those.
 - UK English in user-facing copy.
+- Formatting: code under `app/.server/` and `test/` is written with tabs and single quotes, as shown in this plan. Everything else under `app/` follows the existing files there: two spaces and double quotes.
+- Links to `/auth/google` must be full page loads (`<a href>`), never client-side `<Link>` navigations.
 
 ## Deviations from the spec (already applied to the spec file)
 
-- Bench deletion and all admin operations use SvelteKit form actions on `/me` and `/admin` instead of `DELETE /api/benches/:id`. Form actions get SvelteKit's built-in cross-site request check.
-- Integration tests exercise the server modules (upload, photo access, reports, lifecycle) against real local D1 and R2, not the HTTP route files. The route files contain no logic beyond parsing and delegation.
+- Bench deletion and all admin operations are React Router actions on `/me` and `/admin` instead of `DELETE /api/benches/:id`.
+- Integration tests exercise the server modules (upload, photo access, reports, lifecycle) against real local D1 and R2, not the route modules. The route modules contain no logic beyond parsing and delegation.
 
-## Verified tooling facts (checked against Cloudflare docs on 2026-11-19)
+## Verified tooling facts
+
+Checked against Cloudflare docs on 2026-11-19:
 
 - The test integration is the `cloudflareTest()` Vite plugin from `@cloudflare/vitest-plugin`, and it requires `vitest@^4.1.0`. The older `defineWorkersConfig` API is not documented any more.
 - Tests import bindings with `import { env } from "cloudflare:workers"`. Helpers such as `applyD1Migrations` come from `"cloudflare:test"`. `readD1Migrations` comes from `"@cloudflare/vitest-plugin"`.
 - Workers AI vision models that are current: `@cf/meta/llama-4-scout-17b-16e-instruct` (supports `response_format` and `guided_json`) and `@cf/google/gemma-4-26b-a4b-it`. `@cf/llava-hf/llava-1.5-7b-hf` is being retired; do not use it.
 - **Not confirmed by the docs:** the exact shape for passing an image inside `messages`. Task 6 begins with a trial that settles this.
 - Workers AI free allowance: 10,000 Neurons per day.
+
+Checked against the installed packages in this repo (`react-router` 8.5, `maplibre-gl` 6.19):
+
+- The scaffold's `workers/app.ts` calls `requestHandler(request)` with no load context. Server code reads bindings with `import { env } from "cloudflare:workers"`.
+- Route middleware is on by default (there is no future flag for it). `react-router` exports `createContext` and `RouterContextProvider`; loaders, actions and middleware receive `context` with `get` and `set`.
+- Generated route types are imported as `import type { Route } from "./+types/<route file name without extension>"`. Run `npx react-router typegen` after changing `app/routes.ts`.
+- MapLibre 6 has no default export (use `import("maplibre-gl")` as a namespace) and needs its worker bundled by Vite and registered with `setWorkerUrl`. `app/components/map-view.tsx` already does this; Task 9 moves it to a shared helper.
+- **Not confirmed:** whether the framework applies its own origin check to actions outside RSC mode. That is why every action calls `requireSameOrigin`.
 
 ## File map
 
@@ -48,108 +65,81 @@ test/apply-migrations.ts               applies migrations before tests
 test/helpers.ts                        makeUser, buildJpeg
 test/*.test.ts                         one test file per server module
 scripts/moderation-trial.mjs           manual trial of the vision model
-src/app.d.ts                           Locals and Platform types
-src/hooks.server.ts                    session -> locals.user, headers
-src/lib/server/types.ts                User, Bench, Verdict, Moderator
-src/lib/server/jpeg.ts                 sanitiseJpeg (pure)
-src/lib/server/auth/session.ts         session create/validate/invalidate
-src/lib/server/auth/users.ts           upsertGoogleUser, setDisplayName
-src/lib/server/auth/google.ts          arctic Google client factory
-src/lib/server/benches.ts              all bench SQL
-src/lib/server/ratelimit.ts            checkUploadLimit
-src/lib/server/photos.ts               R2 put/get/delete
-src/lib/server/moderation/decide.ts    verdict -> status
-src/lib/server/moderation/fake.ts      FakeModerator
-src/lib/server/moderation/parse.ts     parseVerdict (pure)
-src/lib/server/moderation/workers-ai.ts WorkersAiModerator
-src/lib/server/moderation/index.ts     getModerator(env)
-src/lib/server/upload.ts               createBench
-src/lib/server/access.ts               canViewPhoto, servePhoto
-src/lib/server/reports.ts              reportBench
-src/lib/server/lifecycle.ts            removeBench, approve, reject, banUser, deleteAccount
-src/lib/server/guard.ts                requireUser, requireAdmin, requireSameOrigin, bindings
-src/lib/client/image.ts                readGps, resizeToJpeg, prepareImages
-src/lib/components/Map.svelte          public map
-src/lib/components/PinPicker.svelte    location picker
-src/routes/+layout.server.ts, +layout.svelte
-src/routes/+page.svelte                map page
-src/routes/add/+page.server.ts, +page.svelte
-src/routes/me/+page.server.ts, +page.svelte
-src/routes/admin/+page.server.ts, +page.svelte
-src/routes/auth/google/+server.ts
-src/routes/auth/google/callback/+server.ts
-src/routes/auth/logout/+server.ts
-src/routes/api/benches/+server.ts      GET (GeoJSON), POST (upload)
-src/routes/api/benches/[id]/report/+server.ts
-src/routes/photos/[key]/[size]/+server.ts
+app/.server/types.ts                   User, Bench, Verdict, Moderator
+app/.server/jpeg.ts                    sanitiseJpeg (pure)
+app/.server/auth/session.ts            session create/validate/invalidate
+app/.server/auth/users.ts              upsertGoogleUser, setDisplayName
+app/.server/auth/google.ts             arctic Google client factory
+app/.server/auth/cookies.ts            session and OAuth cookies
+app/.server/benches.ts                 all bench SQL
+app/.server/ratelimit.ts               checkUploadLimit
+app/.server/photos.ts                  R2 put/get/delete
+app/.server/moderation/decide.ts       verdict -> status
+app/.server/moderation/fake.ts         FakeModerator
+app/.server/moderation/parse.ts        parseVerdict (pure)
+app/.server/moderation/workers-ai.ts   WorkersAiModerator
+app/.server/moderation/index.ts        getModerator(env)
+app/.server/upload.ts                  createBench
+app/.server/access.ts                  canViewPhoto, servePhoto
+app/.server/reports.ts                 reportBench, listQueue
+app/.server/lifecycle.ts               removeBench, approve, reject, banUser, deleteAccount
+app/.server/context.ts                 userContext, nonceContext
+app/.server/guard.ts                   bindings, currentUser, requireUser, requireAdmin, requireSignedIn, requireSameOrigin
+app/entry.server.tsx                   Content Security Policy with a per-request nonce
+app/root.tsx                           middleware (session -> user), root loader, layout
+app/routes.ts                          route table
+app/lib/session.ts                     useUser() hook
+app/lib/format.ts                      formatMonth
+app/lib/maplibre.ts                    loadMapLibre, STYLE_URL, collapseAttribution
+app/lib/image.ts                       readGps, resizeToJpeg, prepareImages (browser only)
+app/components/app-header.tsx          logo and account menu (exists; wired to the real session)
+app/components/bench-map.tsx           public map with clustering
+app/components/pin-picker.tsx          location picker (replaces map-view.tsx)
+app/routes/home.tsx                    map page (exists as a mockup)
+app/routes/add.tsx                     add-a-bench page (exists as a mockup)
+app/routes/me.tsx                      my benches and account (exists as a mockup)
+app/routes/admin.tsx                   review queue (exists as a mockup)
+app/routes/auth.google.ts              start sign-in
+app/routes/auth.google.callback.ts     finish sign-in
+app/routes/auth.logout.ts              sign out
+app/routes/api.benches.ts              GET (GeoJSON), POST (upload)
+app/routes/api.benches.report.ts       POST report
+app/routes/photos.ts                   GET /photos/:key/:size
 ```
+
+Removed by the end of the plan: `app/mock/`, `app/components/bench-photo.tsx`, `app/components/map-view.tsx`.
 
 ---
 
-### Task 1: Scaffold, schema and test harness
+### Task 1: Bindings, schema and test harness
 
 **Files:**
-- Create: SvelteKit scaffold, `wrangler.jsonc`, `migrations/0001_init.sql`, `vitest.config.ts`, `test/apply-migrations.ts`, `test/tsconfig.json`, `test/env.d.ts`, `test/helpers.ts`, `test/schema.test.ts`, `src/lib/server/types.ts`
-- Modify: `svelte.config.js`, `src/app.d.ts`, `package.json`, `.gitignore`
+- Create: `migrations/0001_init.sql`, `vitest.config.ts`, `test/apply-migrations.ts`, `test/tsconfig.json`, `test/env.d.ts`, `test/helpers.ts`, `test/schema.test.ts`, `app/.server/types.ts`
+- Modify: `wrangler.jsonc`, `package.json`
 
 **Interfaces:**
-- Produces: types `User`, `Role`, `Bench`, `BenchStatus`, `Verdict`, `Moderator`, `PhotoSize` from `src/lib/server/types.ts`; test helpers `makeUser(overrides?) => Promise<User>` and `buildJpeg(opts?) => Uint8Array` from `test/helpers.ts`; bindings `DB` and `PHOTOS` available in tests via `env`.
+- Produces: types `User`, `Role`, `Bench`, `BenchStatus`, `Verdict`, `Moderator`, `PhotoSize` from `app/.server/types.ts`; test helpers `makeUser(overrides?) => Promise<User>` and `buildJpeg(opts?) => Uint8Array` from `test/helpers.ts`; bindings `DB` and `PHOTOS` available in tests via `env`.
 
-- [ ] **Step 1: Scaffold the app in the existing repo root**
+The React Router scaffold, Tailwind, coss ui and `maplibre-gl` are already installed. Do not re-scaffold.
+
+- [ ] **Step 1: Install the remaining dependencies**
 
 ```bash
-npx sv create . --template minimal --types ts --no-add-ons --install npm
-npm i -D @sveltejs/adapter-cloudflare wrangler vitest@^4.1.0 @cloudflare/vitest-plugin
-npm i arctic maplibre-gl exifr
+npm i arctic exifr
+npm i -D vitest@^4.1.0 @cloudflare/vitest-plugin
 ```
 
-If `sv create` asks about the non-empty directory, continue (only `docs/` exists). If its flags have changed, choose: minimal template, TypeScript, no add-ons, npm.
-
-- [ ] **Step 2: Configure the adapter and Content Security Policy**
-
-Replace `svelte.config.js`:
-
-```js
-import adapter from '@sveltejs/adapter-cloudflare';
-import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
-
-const TILES = 'https://tiles.openfreemap.org';
-
-/** @type {import('@sveltejs/kit').Config} */
-const config = {
-	preprocess: vitePreprocess(),
-	kit: {
-		adapter: adapter(),
-		csp: {
-			directives: {
-				'default-src': ['self'],
-				'script-src': ['self'],
-				'style-src': ['self', 'unsafe-inline'],
-				'img-src': ['self', 'data:', 'blob:', TILES],
-				'connect-src': ['self', TILES],
-				'worker-src': ['self', 'blob:'],
-				'child-src': ['blob:'],
-				'frame-ancestors': ['none'],
-				'base-uri': ['self'],
-				'form-action': ['self', 'https://accounts.google.com']
-			}
-		}
-	}
-};
-
-export default config;
-```
-
-- [ ] **Step 3: Write `wrangler.jsonc`**
+- [ ] **Step 2: Replace `wrangler.jsonc`**
 
 ```jsonc
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "geobenching",
-	"main": ".svelte-kit/cloudflare/_worker.js",
-	"compatibility_date": "2026-11-01",
+	"main": "./workers/app.ts",
+	"compatibility_date": "2026-11-18",
 	"compatibility_flags": ["nodejs_compat"],
-	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" },
+	"observability": { "enabled": true },
+	"upload_source_maps": true,
 	"d1_databases": [
 		{
 			"binding": "DB",
@@ -163,9 +153,12 @@ export default config;
 }
 ```
 
-The all-zero `database_id` works for local development. Task 12 replaces it with the real id.
+The all-zero `database_id` works for local development. Task 12 replaces it with the real id. This removes the scaffold's sample `VALUE_FROM_CLOUDFLARE` variable; nothing uses it.
 
-- [ ] **Step 4: Write the migration `migrations/0001_init.sql`**
+Run: `npm run cf-typegen`
+Expected: `worker-configuration.d.ts` is regenerated and its `Env` now has `DB`, `PHOTOS` and `AI`. The file is git-ignored and is regenerated on `npm install`.
+
+- [ ] **Step 3: Write the migration `migrations/0001_init.sql`**
 
 ```sql
 CREATE TABLE users (
@@ -207,7 +200,7 @@ CREATE TABLE reports (
 );
 ```
 
-- [ ] **Step 5: Write shared types `src/lib/server/types.ts`**
+- [ ] **Step 4: Write shared types `app/.server/types.ts`**
 
 ```ts
 export type Role = 'user' | 'admin';
@@ -245,34 +238,9 @@ export interface Moderator {
 }
 ```
 
-- [ ] **Step 6: Type the platform in `src/app.d.ts`**
+- [ ] **Step 5: Write the test config**
 
-Run `npx wrangler types src/worker-configuration.d.ts` (generates the `Env` interface from `wrangler.jsonc`), then replace `src/app.d.ts`:
-
-```ts
-import type { User } from './lib/server/types';
-
-declare global {
-	namespace App {
-		interface Locals {
-			user: User | null;
-		}
-		interface Platform {
-			env: Env & {
-				GOOGLE_CLIENT_ID: string;
-				GOOGLE_CLIENT_SECRET: string;
-				FAKE_MODERATION?: string;
-			};
-		}
-	}
-}
-
-export {};
-```
-
-- [ ] **Step 7: Write the test config**
-
-`vitest.config.ts`:
+`vitest.config.ts` (Vitest prefers this file over `vite.config.ts`, so the tests do not load the React Router plugin):
 
 ```ts
 import path from 'node:path';
@@ -285,7 +253,7 @@ export default defineConfig({
 			const migrations = await readD1Migrations(path.join(import.meta.dirname, 'migrations'));
 			return {
 				miniflare: {
-					compatibilityDate: '2026-11-01',
+					compatibilityDate: '2026-11-18',
 					compatibilityFlags: ['nodejs_compat'],
 					d1Databases: ['DB'],
 					r2Buckets: ['PHOTOS'],
@@ -327,18 +295,24 @@ declare module 'cloudflare:workers' {
 ```json
 {
 	"extends": "../tsconfig.json",
-	"compilerOptions": { "types": ["@cloudflare/vitest-plugin/types"] },
-	"include": ["./**/*.ts", "../src/worker-configuration.d.ts", "../src/lib/server/**/*.ts"]
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ES2022",
+		"moduleResolution": "bundler",
+		"lib": ["ES2022"],
+		"types": ["@cloudflare/vitest-plugin/types"]
+	},
+	"include": ["./**/*.ts", "../worker-configuration.d.ts"]
 }
 ```
 
-If the plugin complains that no entry point is set, add `main: './test/empty-worker.ts'` beside `miniflare` and create that file containing `export default { fetch: () => new Response('ok') };`. The inline option names (`d1Databases`, `r2Buckets`) are Miniflare `WorkerOptions`; if one is rejected, check https://developers.cloudflare.com/workers/testing/vitest-integration/configuration/.
+If the plugin complains that no entry point is set, add `main: './test/empty-worker.ts'` beside `miniflare` and create that file containing `export default { fetch: () => new Response('ok') };`. The inline option names (`d1Databases`, `r2Buckets`) are Miniflare `WorkerOptions`; if one is rejected, check https://developers.cloudflare.com/workers/testing/vitest-integration/configuration/. If TypeScript reports that `env.DB` or `env.TEST_MIGRATIONS` is declared twice or not at all, the generated `worker-configuration.d.ts` already types `env`; keep only `TEST_MIGRATIONS` in `test/env.d.ts`, declared on whichever interface the generated file uses for `env`.
 
-- [ ] **Step 8: Write test helpers `test/helpers.ts`**
+- [ ] **Step 6: Write test helpers `test/helpers.ts`**
 
 ```ts
 import { env } from 'cloudflare:workers';
-import type { Role, User } from '../src/lib/server/types';
+import type { Role, User } from '../app/.server/types';
 
 export async function makeUser(
 	overrides: Partial<{ role: Role; banned: boolean; displayName: string }> = {}
@@ -399,7 +373,7 @@ export function buildJpeg(
 }
 ```
 
-- [ ] **Step 9: Write a schema smoke test `test/schema.test.ts`**
+- [ ] **Step 7: Write a schema smoke test `test/schema.test.ts`**
 
 ```ts
 import { env } from 'cloudflare:workers';
@@ -421,36 +395,33 @@ it('has the migrated tables and enforces foreign keys', async () => {
 });
 ```
 
-- [ ] **Step 10: Add scripts and ignore rules**
+- [ ] **Step 8: Add scripts**
 
 In `package.json` `scripts`, add:
 
 ```json
 "test": "vitest run",
-"db:local": "wrangler d1 migrations apply geobenching --local",
-"deploy": "npm run build && wrangler deploy"
+"db:local": "wrangler d1 migrations apply geobenching --local"
 ```
 
-Append to `.gitignore`:
+`.gitignore` already covers `.wrangler` and `.dev.vars*`.
 
-```
-.wrangler
-.dev.vars
-```
-
-- [ ] **Step 11: Run the tests and the build**
+- [ ] **Step 9: Run the tests, the type check and the build**
 
 Run: `npm test`
 Expected: 1 test passes.
 
-Run: `npm run build`
-Expected: build succeeds and writes `.svelte-kit/cloudflare/_worker.js`.
+Run: `npm run typecheck`
+Expected: no errors.
 
-- [ ] **Step 12: Commit**
+Run: `npm run build`
+Expected: the build succeeds.
+
+- [ ] **Step 10: Commit**
 
 ```bash
 git add -A
-git commit -m "chore: scaffold SvelteKit on Cloudflare with schema and test harness"
+git commit -m "chore: add Cloudflare bindings, schema and Workers test harness"
 ```
 
 ---
@@ -458,7 +429,7 @@ git commit -m "chore: scaffold SvelteKit on Cloudflare with schema and test harn
 ### Task 2: JPEG sanitiser
 
 **Files:**
-- Create: `src/lib/server/jpeg.ts`
+- Create: `app/.server/jpeg.ts`
 - Test: `test/jpeg.test.ts`
 
 **Interfaces:**
@@ -475,7 +446,7 @@ git commit -m "chore: scaffold SvelteKit on Cloudflare with schema and test harn
 
 ```ts
 import { describe, expect, it } from 'vitest';
-import { sanitiseJpeg } from '../src/lib/server/jpeg';
+import { sanitiseJpeg } from '../app/.server/jpeg';
 import { buildJpeg } from './helpers';
 
 const text = (b: Uint8Array) => new TextDecoder('latin1').decode(b);
@@ -536,9 +507,9 @@ describe('sanitiseJpeg', () => {
 - [ ] **Step 2: Run to verify failure**
 
 Run: `npx vitest run test/jpeg.test.ts`
-Expected: FAIL, cannot resolve `../src/lib/server/jpeg`.
+Expected: FAIL, cannot resolve `../app/.server/jpeg`.
 
-- [ ] **Step 3: Implement `src/lib/server/jpeg.ts`**
+- [ ] **Step 3: Implement `app/.server/jpeg.ts`**
 
 ```ts
 export type SanitiseResult =
@@ -646,7 +617,7 @@ Expected: 8 tests pass.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/server/jpeg.ts test/jpeg.test.ts
+git add app/.server/jpeg.ts test/jpeg.test.ts
 git commit -m "feat: add JPEG sanitiser that validates structure and strips metadata"
 ```
 
@@ -655,7 +626,9 @@ git commit -m "feat: add JPEG sanitiser that validates structure and strips meta
 ### Task 3: Sessions, users and Google sign-in
 
 **Files:**
-- Create: `src/lib/server/auth/session.ts`, `src/lib/server/auth/users.ts`, `src/lib/server/auth/google.ts`, `src/lib/server/guard.ts`, `src/hooks.server.ts`, `src/routes/auth/google/+server.ts`, `src/routes/auth/google/callback/+server.ts`, `src/routes/auth/logout/+server.ts`, `src/routes/+layout.server.ts`, `src/routes/+layout.svelte`
+- Create: `app/.server/auth/session.ts`, `app/.server/auth/users.ts`, `app/.server/auth/google.ts`, `app/.server/auth/cookies.ts`, `app/.server/context.ts`, `app/.server/guard.ts`, `app/entry.server.tsx`, `app/lib/session.ts`, `app/routes/auth.google.ts`, `app/routes/auth.google.callback.ts`, `app/routes/auth.logout.ts`
+- Modify: `app/root.tsx`, `app/routes.ts`, `app/components/app-header.tsx`, `app/routes/home.tsx`, `app/routes/me.tsx`
+- Delete: `app/mock/session.tsx`
 - Test: `test/session.test.ts`, `test/users.test.ts`
 
 **Interfaces:**
@@ -671,13 +644,21 @@ git commit -m "feat: add JPEG sanitiser that validates structure and strips meta
   // users.ts
   function upsertGoogleUser(db: D1Database, googleSub: string, defaultName: string, now?: number): Promise<{ user: User; created: boolean }>;
   function setDisplayName(db: D1Database, userId: string, name: string): Promise<{ ok: true } | { ok: false; error: string }>;
-  // guard.ts
-  function bindings(event: RequestEvent): App.Platform['env'];
-  function requireUser(event: RequestEvent): User;      // throws 401, or 403 if banned
-  function requireAdmin(event: RequestEvent): User;     // throws 401 or 403
-  function requireSameOrigin(event: RequestEvent): void; // throws 403
+  // cookies.ts (react-router Cookie objects: parse(header) and serialize(value, options))
+  const sessionCookie: Cookie; const oauthStateCookie: Cookie; const oauthVerifierCookie: Cookie;
+  // context.ts
+  const userContext: RouterContext<User | null>; const nonceContext: RouterContext<string>;
+  // guard.ts  (Context is Pick<RouterContextProvider, 'get'>, the `context` argument of a loader or action)
+  function bindings(): AppEnv;                           // Env plus GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, FAKE_MODERATION?
+  function currentUser(context: Context): User | null;
+  function requireSignedIn(context: Context): User;      // for pages: redirects to /auth/google; allows banned users
+  function requireUser(context: Context): User;          // throws a JSON Response: 401, or 403 if banned
+  function requireAdmin(context: Context): User;         // throws 401 or 403
+  function requireSameOrigin(request: Request): void;    // throws 403
+  // app/lib/session.ts
+  function useUser(): { displayName: string; role: Role } | null;
   ```
-- `event.locals.user` is set on every request.
+- The root middleware sets `userContext` on every request, including resource routes.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -686,7 +667,7 @@ git commit -m "feat: add JPEG sanitiser that validates structure and strips meta
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { SESSION_MS, createSession, invalidateSession, validateSession } from '../src/lib/server/auth/session';
+import { SESSION_MS, createSession, invalidateSession, validateSession } from '../app/.server/auth/session';
 import { makeUser } from './helpers';
 
 describe('sessions', () => {
@@ -731,7 +712,7 @@ describe('sessions', () => {
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { setDisplayName, upsertGoogleUser } from '../src/lib/server/auth/users';
+import { setDisplayName, upsertGoogleUser } from '../app/.server/auth/users';
 
 describe('users', () => {
 	it('creates a user on first sign-in and reuses it afterwards', async () => {
@@ -766,7 +747,7 @@ describe('users', () => {
 Run: `npx vitest run test/session.test.ts test/users.test.ts`
 Expected: FAIL, modules not found.
 
-- [ ] **Step 3: Implement `src/lib/server/auth/session.ts`**
+- [ ] **Step 3: Implement `app/.server/auth/session.ts`**
 
 ```ts
 import type { Role, User } from '../types';
@@ -825,7 +806,7 @@ export async function invalidateSession(db: D1Database, token: string): Promise<
 }
 ```
 
-- [ ] **Step 4: Implement `src/lib/server/auth/users.ts`**
+- [ ] **Step 4: Implement `app/.server/auth/users.ts`**
 
 ```ts
 import type { Role, User } from '../types';
@@ -871,61 +852,180 @@ export async function setDisplayName(
 Run: `npx vitest run test/session.test.ts test/users.test.ts`
 Expected: 8 tests pass.
 
-- [ ] **Step 6: Implement the guard and hook**
+- [ ] **Step 6: Implement the context, cookies and guard**
 
-`src/lib/server/guard.ts`:
+`app/.server/context.ts`:
 
 ```ts
-import { error, type RequestEvent } from '@sveltejs/kit';
+import { createContext } from 'react-router';
 import type { User } from './types';
 
-export function bindings(event: RequestEvent): App.Platform['env'] {
-	const env = event.platform?.env;
-	if (!env) throw error(500, 'Platform bindings unavailable');
-	return env;
+export const userContext = createContext<User | null>(null);
+export const nonceContext = createContext<string>('');
+```
+
+`app/.server/auth/cookies.ts`:
+
+```ts
+import { createCookie } from 'react-router';
+import { SESSION_COOKIE } from './session';
+
+const base = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
+const TEN_MINUTES = 600;
+
+export const sessionCookie = createCookie(SESSION_COOKIE, base);
+export const oauthStateCookie = createCookie('oauth_state', { ...base, maxAge: TEN_MINUTES });
+export const oauthVerifierCookie = createCookie('oauth_verifier', { ...base, maxAge: TEN_MINUTES });
+
+/** A Set-Cookie value that removes the cookie. */
+export const clear = (cookie: ReturnType<typeof createCookie>) => cookie.serialize('', { maxAge: 0 });
+```
+
+`app/.server/guard.ts`:
+
+```ts
+import { env } from 'cloudflare:workers';
+import { redirect, type RouterContextProvider } from 'react-router';
+import { userContext } from './context';
+import type { User } from './types';
+
+export type AppEnv = Env & {
+	GOOGLE_CLIENT_ID: string;
+	GOOGLE_CLIENT_SECRET: string;
+	FAKE_MODERATION?: string;
+};
+
+type Context = Pick<RouterContextProvider, 'get'>;
+
+const deny = (status: number, message: string) => Response.json({ message }, { status });
+
+export function bindings(): AppEnv {
+	return env as AppEnv;
 }
 
-export function requireUser(event: RequestEvent): User {
-	const user = event.locals.user;
-	if (!user) throw error(401, 'Please sign in.');
-	if (user.banned) throw error(403, 'This account has been suspended.');
+export function currentUser(context: Context): User | null {
+	return context.get(userContext);
+}
+
+/** For pages. Sends signed-out visitors to Google. Banned users are let through so they can delete their account. */
+export function requireSignedIn(context: Context): User {
+	const user = currentUser(context);
+	if (!user) throw redirect('/auth/google');
 	return user;
 }
 
-export function requireAdmin(event: RequestEvent): User {
-	const user = requireUser(event);
-	if (user.role !== 'admin') throw error(403, 'Admins only.');
+export function requireUser(context: Context): User {
+	const user = currentUser(context);
+	if (!user) throw deny(401, 'Please sign in.');
+	if (user.banned) throw deny(403, 'This account has been suspended.');
 	return user;
 }
 
-export function requireSameOrigin(event: RequestEvent): void {
-	if (event.request.headers.get('origin') !== event.url.origin) {
-		throw error(403, 'Cross-site request blocked.');
+export function requireAdmin(context: Context): User {
+	const user = requireUser(context);
+	if (user.role !== 'admin') throw deny(403, 'Admins only.');
+	return user;
+}
+
+export function requireSameOrigin(request: Request): void {
+	if (request.headers.get('origin') !== new URL(request.url).origin) {
+		throw deny(403, 'Cross-site request blocked.');
 	}
 }
 ```
 
-`src/hooks.server.ts`:
+- [ ] **Step 7: Add the middleware, root loader and `useUser`**
 
-```ts
-import type { Handle } from '@sveltejs/kit';
-import { SESSION_COOKIE, validateSession } from '$lib/server/auth/session';
+In `app/root.tsx`, add these imports and exports (keep `links` and `ErrorBoundary`):
 
-export const handle: Handle = async ({ event, resolve }) => {
-	const token = event.cookies.get(SESSION_COOKIE);
-	const db = event.platform?.env.DB;
-	event.locals.user = token && db ? await validateSession(db, token) : null;
+```tsx
+import { useRouteLoaderData } from "react-router";
+import { sessionCookie } from "./.server/auth/cookies";
+import { validateSession } from "./.server/auth/session";
+import { nonceContext, userContext } from "./.server/context";
+import { bindings } from "./.server/guard";
 
-	const response = await resolve(event);
-	response.headers.set('X-Content-Type-Options', 'nosniff');
-	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-	return response;
-};
+export const middleware: Route.MiddlewareFunction[] = [
+  async ({ request, context }, next) => {
+    const token = await sessionCookie.parse(request.headers.get("Cookie"));
+    const user = typeof token === "string" && token ? await validateSession(bindings().DB, token) : null;
+    context.set(userContext, user);
+    context.set(nonceContext, crypto.randomUUID().replaceAll("-", ""));
+
+    const response = await next();
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    return response;
+  },
+];
+
+export function loader({ context }: Route.LoaderArgs) {
+  const user = context.get(userContext);
+  return {
+    user: user ? { displayName: user.displayName, role: user.role } : null,
+    nonce: context.get(nonceContext),
+  };
+}
 ```
 
-- [ ] **Step 7: Implement the OAuth routes**
+In `Layout`, read the nonce and pass it to the two script components:
 
-`src/lib/server/auth/google.ts`:
+```tsx
+export function Layout({ children }: { children: React.ReactNode }) {
+  const nonce = useRouteLoaderData<typeof loader>("root")?.nonce;
+  return (
+    <html lang="en">
+      <head>
+        <meta charSet="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <Meta />
+        <Links />
+      </head>
+      <body>
+        {children}
+        <ScrollRestoration nonce={nonce} />
+        <Scripts nonce={nonce} />
+      </body>
+    </html>
+  );
+}
+```
+
+Replace `App` (the mock session provider goes away):
+
+```tsx
+export default function App() {
+  return <Outlet />;
+}
+```
+
+In `ErrorBoundary`, show the guard's message when there is one. Replace the `isRouteErrorResponse` branch with:
+
+```tsx
+  if (isRouteErrorResponse(error)) {
+    message = error.status === 404 ? "404" : "Error";
+    const fromGuard = (error.data as { message?: string } | null)?.message;
+    details = error.status === 404 ? "The requested page could not be found." : fromGuard || error.statusText || details;
+  }
+```
+
+`app/lib/session.ts`:
+
+```ts
+import { useRouteLoaderData } from "react-router";
+import type { loader } from "~/root";
+
+/** The signed-in user, or null. Only public fields: display name and role. */
+export function useUser() {
+  return useRouteLoaderData<typeof loader>("root")?.user ?? null;
+}
+```
+
+If setting a header in the middleware throws "immutable headers" for some response, wrap it: `const out = new Response(response.body, response);` and set the headers on `out`.
+
+- [ ] **Step 8: Implement the OAuth routes**
+
+`app/.server/auth/google.ts`:
 
 ```ts
 import { Google } from 'arctic';
@@ -935,140 +1035,224 @@ export function googleClient(clientId: string, clientSecret: string, origin: str
 }
 ```
 
-`src/routes/auth/google/+server.ts`:
+`app/routes/auth.google.ts`:
 
 ```ts
-import { redirect } from '@sveltejs/kit';
-import { generateCodeVerifier, generateState } from 'arctic';
-import { googleClient } from '$lib/server/auth/google';
-import { bindings } from '$lib/server/guard';
-import type { RequestHandler } from './$types';
+import { generateCodeVerifier, generateState } from "arctic";
+import { redirect } from "react-router";
+import { oauthStateCookie, oauthVerifierCookie } from "~/.server/auth/cookies";
+import { googleClient } from "~/.server/auth/google";
+import { bindings } from "~/.server/guard";
+import type { Route } from "./+types/auth.google";
 
-const TEN_MINUTES = 600;
-
-export const GET: RequestHandler = async (event) => {
-	const env = bindings(event);
-	const state = generateState();
-	const verifier = generateCodeVerifier();
-	const url = googleClient(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, event.url.origin).createAuthorizationURL(
-		state,
-		verifier,
-		['openid', 'profile']
-	);
-	const cookie = { path: '/', httpOnly: true, secure: true, sameSite: 'lax', maxAge: TEN_MINUTES } as const;
-	event.cookies.set('oauth_state', state, cookie);
-	event.cookies.set('oauth_verifier', verifier, cookie);
-	throw redirect(302, url.toString());
-};
+export async function loader({ request }: Route.LoaderArgs) {
+  const env = bindings();
+  const state = generateState();
+  const verifier = generateCodeVerifier();
+  const url = googleClient(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, new URL(request.url).origin).createAuthorizationURL(
+    state,
+    verifier,
+    ["openid", "profile"],
+  );
+  const headers = new Headers();
+  headers.append("Set-Cookie", await oauthStateCookie.serialize(state));
+  headers.append("Set-Cookie", await oauthVerifierCookie.serialize(verifier));
+  return redirect(url.toString(), { headers });
+}
 ```
 
-`src/routes/auth/google/callback/+server.ts`:
+`app/routes/auth.google.callback.ts`:
 
 ```ts
-import { error, redirect } from '@sveltejs/kit';
-import { decodeIdToken } from 'arctic';
-import { googleClient } from '$lib/server/auth/google';
-import { SESSION_COOKIE, createSession } from '$lib/server/auth/session';
-import { upsertGoogleUser } from '$lib/server/auth/users';
-import { bindings } from '$lib/server/guard';
-import type { RequestHandler } from './$types';
+import { decodeIdToken } from "arctic";
+import { redirect } from "react-router";
+import { clear, oauthStateCookie, oauthVerifierCookie, sessionCookie } from "~/.server/auth/cookies";
+import { googleClient } from "~/.server/auth/google";
+import { createSession } from "~/.server/auth/session";
+import { upsertGoogleUser } from "~/.server/auth/users";
+import { bindings } from "~/.server/guard";
+import type { Route } from "./+types/auth.google.callback";
 
-export const GET: RequestHandler = async (event) => {
-	const env = bindings(event);
-	const code = event.url.searchParams.get('code');
-	const state = event.url.searchParams.get('state');
-	const storedState = event.cookies.get('oauth_state');
-	const verifier = event.cookies.get('oauth_verifier');
-	event.cookies.delete('oauth_state', { path: '/' });
-	event.cookies.delete('oauth_verifier', { path: '/' });
-	if (!code || !state || !storedState || !verifier || state !== storedState) {
-		throw error(400, 'Sign-in failed. Please try again.');
-	}
+const failed = () => new Response("Sign-in failed. Please try again.", { status: 400 });
 
-	let claims: { sub: string; given_name?: string };
-	try {
-		const tokens = await googleClient(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, event.url.origin).validateAuthorizationCode(
-			code,
-			verifier
-		);
-		claims = decodeIdToken(tokens.idToken()) as { sub: string; given_name?: string };
-	} catch {
-		throw error(400, 'Sign-in failed. Please try again.');
-	}
+export async function loader({ request }: Route.LoaderArgs) {
+  const env = bindings();
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const cookieHeader = request.headers.get("Cookie");
+  const storedState = await oauthStateCookie.parse(cookieHeader);
+  const verifier = await oauthVerifierCookie.parse(cookieHeader);
+  if (!code || !state || typeof storedState !== "string" || typeof verifier !== "string" || state !== storedState) {
+    throw failed();
+  }
 
-	const { user, created } = await upsertGoogleUser(env.DB, claims.sub, claims.given_name ?? '');
-	const { token, expiresAt } = await createSession(env.DB, user.id);
-	event.cookies.set(SESSION_COOKIE, token, {
-		path: '/',
-		httpOnly: true,
-		secure: true,
-		sameSite: 'lax',
-		expires: new Date(expiresAt)
-	});
-	throw redirect(302, created ? '/me?welcome=1' : '/');
-};
+  let claims: { sub: string; given_name?: string };
+  try {
+    const tokens = await googleClient(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, url.origin).validateAuthorizationCode(code, verifier);
+    claims = decodeIdToken(tokens.idToken()) as { sub: string; given_name?: string };
+  } catch {
+    throw failed();
+  }
+
+  const { user, created } = await upsertGoogleUser(env.DB, claims.sub, claims.given_name ?? "");
+  const { token, expiresAt } = await createSession(env.DB, user.id);
+  const headers = new Headers();
+  headers.append("Set-Cookie", await sessionCookie.serialize(token, { expires: new Date(expiresAt) }));
+  headers.append("Set-Cookie", await clear(oauthStateCookie));
+  headers.append("Set-Cookie", await clear(oauthVerifierCookie));
+  return redirect(created ? "/me?welcome=1" : "/", { headers });
+}
 ```
 
-`src/routes/auth/logout/+server.ts`:
+`app/routes/auth.logout.ts`:
 
 ```ts
-import { redirect } from '@sveltejs/kit';
-import { SESSION_COOKIE, invalidateSession } from '$lib/server/auth/session';
-import { bindings } from '$lib/server/guard';
-import type { RequestHandler } from './$types';
+import { redirect } from "react-router";
+import { clear, sessionCookie } from "~/.server/auth/cookies";
+import { invalidateSession } from "~/.server/auth/session";
+import { bindings, requireSameOrigin } from "~/.server/guard";
+import type { Route } from "./+types/auth.logout";
 
-export const POST: RequestHandler = async (event) => {
-	const token = event.cookies.get(SESSION_COOKIE);
-	if (token) await invalidateSession(bindings(event).DB, token);
-	event.cookies.delete(SESSION_COOKIE, { path: '/' });
-	throw redirect(303, '/');
-};
+export async function action({ request }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const token = await sessionCookie.parse(request.headers.get("Cookie"));
+  if (typeof token === "string" && token) await invalidateSession(bindings().DB, token);
+  return redirect("/", { headers: { "Set-Cookie": await clear(sessionCookie) } });
+}
 ```
 
-- [ ] **Step 8: Add the layout**
-
-`src/routes/+layout.server.ts`:
+Register them in `app/routes.ts`:
 
 ```ts
-import type { LayoutServerLoad } from './$types';
-
-export const load: LayoutServerLoad = ({ locals }) => ({
-	user: locals.user ? { displayName: locals.user.displayName, role: locals.user.role } : null
-});
+export default [
+  index("routes/home.tsx"),
+  route("add", "routes/add.tsx"),
+  route("me", "routes/me.tsx"),
+  route("admin", "routes/admin.tsx"),
+  route("auth/google", "routes/auth.google.ts"),
+  route("auth/google/callback", "routes/auth.google.callback.ts"),
+  route("auth/logout", "routes/auth.logout.ts"),
+] satisfies RouteConfig;
 ```
 
-`src/routes/+layout.svelte`:
+- [ ] **Step 9: Point the existing screens at the real session**
 
-```svelte
-<script lang="ts">
-	let { data, children } = $props();
-</script>
+In `app/components/app-header.tsx`, replace the `useMockSession` import with `import { useFetcher } from "react-router";` (merge with the existing `react-router` import) and `import { useUser } from "~/lib/session";`, then replace `UserMenu` with:
 
-<nav>
-	<a href="/"><strong>GeoBenching</strong></a>
-	<span class="spacer"></span>
-	{#if data.user}
-		<a href="/add">Add a bench</a>
-		<a href="/me">{data.user.displayName}</a>
-		{#if data.user.role === 'admin'}<a href="/admin">Admin</a>{/if}
-		<form method="POST" action="/auth/logout"><button>Sign out</button></form>
-	{:else}
-		<a href="/auth/google" data-sveltekit-reload>Sign in with Google</a>
-	{/if}
-</nav>
+```tsx
+function UserMenu() {
+  const user = useUser();
+  const signOut = useFetcher();
 
-<main>{@render children()}</main>
+  if (!user) {
+    return (
+      <Button size="sm" render={<a href="/auth/google" />}>
+        Sign in with Google
+      </Button>
+    );
+  }
 
-<style>
-	:global(body) { margin: 0; font-family: system-ui, sans-serif; }
-	nav { display: flex; gap: 1rem; align-items: center; padding: 0.5rem 1rem; height: 2.5rem; border-bottom: 1px solid #ddd; }
-	.spacer { flex: 1; }
-	nav form { margin: 0; }
-	main { height: calc(100dvh - 3.6rem); overflow: auto; }
-</style>
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label="Account menu"
+        className="cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <Avatar>
+          <AvatarFallback className="bg-primary/10 font-semibold text-primary">{user.displayName.slice(0, 1).toUpperCase()}</AvatarFallback>
+        </Avatar>
+      </MenuTrigger>
+      <MenuPopup align="end" className="min-w-48">
+        <MenuItem render={<Link to="/me" />}>
+          <UserIcon />
+          My benches
+        </MenuItem>
+        {user.role === "admin" && (
+          <MenuItem render={<Link to="/admin" />}>
+            <ShieldCheckIcon />
+            Review queue
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        <MenuItem onClick={() => signOut.submit(null, { method: "post", action: "/auth/logout" })}>
+          <LogOutIcon />
+          Sign out
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
 ```
 
-- [ ] **Step 9: Manual check of sign-in (needs the user)**
+In `app/routes/home.tsx`: replace the `useMockSession` import with `import { useUser } from "~/lib/session";`, replace `const { signedIn, setSignedIn } = useMockSession();` with `const signedIn = useUser() !== null;`, and change the signed-out button to a full page load:
+
+```tsx
+          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<a href="/auth/google" />}>
+            <CameraIcon />
+            Sign in to add a bench
+          </Button>
+```
+
+In `app/routes/me.tsx` (a stopgap; Task 11 rewrites this page): replace the `useMockSession` import with `import { useUser } from "~/lib/session";` and replace `const { displayName, setDisplayName, setSignedIn } = useMockSession();` with:
+
+```tsx
+  const displayName = useUser()?.displayName ?? "";
+  const setDisplayName = (_name: string) => {};
+  const setSignedIn = (_value: boolean) => {};
+```
+
+Delete `app/mock/session.tsx`.
+
+Run: `npx react-router typegen && npm run typecheck`
+Expected: no errors, and `grep -r useMockSession app` finds nothing.
+
+- [ ] **Step 10: Add the Content Security Policy**
+
+Run: `npx react-router reveal entry.server`
+Expected: `app/entry.server.tsx` is created with the framework's default `handleRequest`.
+
+Make four changes to it, leaving the rest as generated:
+
+1. Import the nonce context and define the policy above `handleRequest`:
+
+   ```tsx
+   import type { RouterContextProvider } from "react-router";
+   import { nonceContext } from "./.server/context";
+
+   const TILES = "https://tiles.openfreemap.org";
+
+   function contentSecurityPolicy(nonce: string): string {
+     return [
+       "default-src 'self'",
+       `script-src 'self' 'nonce-${nonce}'`,
+       "style-src 'self' 'unsafe-inline'",
+       `img-src 'self' data: blob: ${TILES}`,
+       `connect-src 'self' ${TILES}`,
+       "worker-src 'self' blob:",
+       "frame-ancestors 'none'",
+       "base-uri 'self'",
+       "form-action 'self'",
+     ].join("; ");
+   }
+   ```
+
+2. Type the last parameter of `handleRequest` as `RouterContextProvider` (name it `loadContext`) and read the nonce at the top of the function: `const nonce = loadContext.get(nonceContext);`
+3. Pass the nonce to both renderers: `<ServerRouter context={routerContext} url={request.url} nonce={nonce} />` and add `nonce` to the options object given to `renderToReadableStream`.
+4. Just before the response is returned, set the header in production only (Vite's dev server injects inline scripts that have no nonce):
+
+   ```tsx
+   if (import.meta.env.PROD) {
+     responseHeaders.set("Content-Security-Policy", contentSecurityPolicy(nonce));
+   }
+   ```
+
+`style-src 'unsafe-inline'` is needed because MapLibre and Base UI set inline styles.
+
+Run: `npm run preview`, open the printed URL, and open the browser console.
+Expected: the map page renders and works (the drawer opens when a marker is clicked), the response for `/` carries a `Content-Security-Policy` header, and the console shows no Content Security Policy errors. If hydration scripts are blocked, a script tag is missing the nonce: check that `Scripts`, `ScrollRestoration`, `ServerRouter` and `renderToReadableStream` all receive it.
+
+- [ ] **Step 11: Manual check of sign-in (needs the user)**
 
 Ask the user to create a Google OAuth client (Google Cloud Console, APIs and Services, Credentials, OAuth client ID, type "Web application") with the authorised redirect URI `http://localhost:5173/auth/google/callback`, then create `.dev.vars`:
 
@@ -1078,12 +1262,12 @@ GOOGLE_CLIENT_SECRET=<client secret>
 FAKE_MODERATION=1
 ```
 
-Run: `npm run db:local` then `npm run dev`, open `http://localhost:5173`, sign in.
-Expected: redirected to `/me?welcome=1` (a 404 until Task 11), and after going to `/` the nav shows the display name and "Sign out". Sign out returns the nav to "Sign in with Google".
+Run: `npm run db:local` then `npm run dev`, open `http://localhost:5173`, and choose "Sign in with Google".
+Expected: redirected to `/me?welcome=1`, where the display name field shows the Google first name. Back on `/`, the header shows the avatar with that initial, and the menu's "Sign out" returns the header to "Sign in with Google". The rest of `/me` still shows mock benches until Task 11.
 
 If the user cannot do this now, continue and record the check as outstanding for Task 12.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
 git add -A
@@ -1095,7 +1279,7 @@ git commit -m "feat: add Google sign-in with hashed server-side sessions"
 ### Task 4: Bench repository and upload rate limit
 
 **Files:**
-- Create: `src/lib/server/benches.ts`, `src/lib/server/ratelimit.ts`
+- Create: `app/.server/benches.ts`, `app/.server/ratelimit.ts`
 - Test: `test/benches.test.ts`, `test/ratelimit.test.ts`
 
 **Interfaces:**
@@ -1127,7 +1311,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import {
 	deleteBenchRow, getBench, getBenchByPhotoKey, insertBench, listByUser, listPublishedInBox, setBenchStatus
-} from '../src/lib/server/benches';
+} from '../app/.server/benches';
 import { makeUser } from './helpers';
 
 async function add(userId: string, lat: number, lng: number, now = Date.UTC(2026, 10, 19)) {
@@ -1196,8 +1380,8 @@ describe('bench repository', () => {
 ```ts
 import { env } from 'cloudflare:workers';
 import { expect, it } from 'vitest';
-import { insertBench } from '../src/lib/server/benches';
-import { UPLOADS_PER_DAY, checkUploadLimit } from '../src/lib/server/ratelimit';
+import { insertBench } from '../app/.server/benches';
+import { UPLOADS_PER_DAY, checkUploadLimit } from '../app/.server/ratelimit';
 import { makeUser } from './helpers';
 
 const DAY = 86_400_000;
@@ -1221,7 +1405,7 @@ it('allows uploads below the limit and blocks at the limit until the oldest ages
 Run: `npx vitest run test/benches.test.ts test/ratelimit.test.ts`
 Expected: FAIL, modules not found.
 
-- [ ] **Step 3: Implement `src/lib/server/benches.ts`**
+- [ ] **Step 3: Implement `app/.server/benches.ts`**
 
 ```ts
 import type { Bench, BenchStatus } from './types';
@@ -1314,7 +1498,7 @@ export async function deleteBenchRow(db: D1Database, id: string): Promise<void> 
 }
 ```
 
-- [ ] **Step 4: Implement `src/lib/server/ratelimit.ts`**
+- [ ] **Step 4: Implement `app/.server/ratelimit.ts`**
 
 ```ts
 export const UPLOADS_PER_DAY = 20;
@@ -1344,7 +1528,7 @@ Expected: 6 tests pass.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/server/benches.ts src/lib/server/ratelimit.ts test/benches.test.ts test/ratelimit.test.ts
+git add app/.server/benches.ts app/.server/ratelimit.ts test/benches.test.ts test/ratelimit.test.ts
 git commit -m "feat: add bench repository and per-user upload rate limit"
 ```
 
@@ -1353,7 +1537,7 @@ git commit -m "feat: add bench repository and per-user upload rate limit"
 ### Task 5: Photo store, verdict mapping and the upload service
 
 **Files:**
-- Create: `src/lib/server/photos.ts`, `src/lib/server/moderation/decide.ts`, `src/lib/server/moderation/fake.ts`, `src/lib/server/upload.ts`
+- Create: `app/.server/photos.ts`, `app/.server/moderation/decide.ts`, `app/.server/moderation/fake.ts`, `app/.server/upload.ts`
 - Test: `test/decide.test.ts`, `test/upload.test.ts`
 
 **Interfaces:**
@@ -1386,7 +1570,7 @@ git commit -m "feat: add bench repository and per-user upload rate limit"
 
 ```ts
 import { expect, it } from 'vitest';
-import { decide } from '../src/lib/server/moderation/decide';
+import { decide } from '../app/.server/moderation/decide';
 
 it('rejects unsafe photos, whatever else is true', () => {
 	expect(decide({ isBench: true, unsafe: true, hasPeopleOrPlates: false }).status).toBe('rejected');
@@ -1413,11 +1597,11 @@ it('gives a reason whenever a photo is not published', () => {
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { getBench } from '../src/lib/server/benches';
-import { CLEAN, FakeModerator } from '../src/lib/server/moderation/fake';
-import { getPhoto } from '../src/lib/server/photos';
-import { UPLOADS_PER_DAY } from '../src/lib/server/ratelimit';
-import { createBench, type UploadInput } from '../src/lib/server/upload';
+import { getBench } from '../app/.server/benches';
+import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { getPhoto } from '../app/.server/photos';
+import { UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { createBench, type UploadInput } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 const input = (over: Partial<UploadInput> = {}): UploadInput => ({
@@ -1530,7 +1714,7 @@ describe('createBench', () => {
 Run: `npx vitest run test/decide.test.ts test/upload.test.ts`
 Expected: FAIL, modules not found.
 
-- [ ] **Step 3: Implement `src/lib/server/photos.ts`**
+- [ ] **Step 3: Implement `app/.server/photos.ts`**
 
 ```ts
 import type { PhotoSize } from './types';
@@ -1554,7 +1738,7 @@ export async function deletePhotos(bucket: R2Bucket, photoKey: string): Promise<
 
 - [ ] **Step 4: Implement the verdict mapping and fake**
 
-`src/lib/server/moderation/decide.ts`:
+`app/.server/moderation/decide.ts`:
 
 ```ts
 import type { BenchStatus, Verdict } from '../types';
@@ -1573,7 +1757,7 @@ export function decide(v: Verdict): { status: BenchStatus; reason: string | null
 }
 ```
 
-`src/lib/server/moderation/fake.ts`:
+`app/.server/moderation/fake.ts`:
 
 ```ts
 import type { Moderator, Verdict } from '../types';
@@ -1591,7 +1775,7 @@ export class FakeModerator implements Moderator {
 }
 ```
 
-- [ ] **Step 5: Implement `src/lib/server/upload.ts`**
+- [ ] **Step 5: Implement `app/.server/upload.ts`**
 
 ```ts
 import { insertBench, setBenchStatus } from './benches';
@@ -1690,7 +1874,7 @@ Expected: 12 tests pass.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/lib/server/photos.ts src/lib/server/moderation src/lib/server/upload.ts test/decide.test.ts test/upload.test.ts
+git add app/.server/photos.ts app/.server/moderation app/.server/upload.ts test/decide.test.ts test/upload.test.ts
 git commit -m "feat: add upload service with sanitising, storage and moderation outcome"
 ```
 
@@ -1699,7 +1883,7 @@ git commit -m "feat: add upload service with sanitising, storage and moderation 
 ### Task 6: Workers AI moderator
 
 **Files:**
-- Create: `scripts/moderation-trial.mjs`, `src/lib/server/moderation/parse.ts`, `src/lib/server/moderation/workers-ai.ts`, `src/lib/server/moderation/index.ts`
+- Create: `scripts/moderation-trial.mjs`, `app/.server/moderation/parse.ts`, `app/.server/moderation/workers-ai.ts`, `app/.server/moderation/index.ts`
 - Test: `test/parse-verdict.test.ts`
 
 **Interfaces:**
@@ -1793,7 +1977,7 @@ Record in the commit message which model and body shape passed.
 
 ```ts
 import { describe, expect, it } from 'vitest';
-import { parseVerdict } from '../src/lib/server/moderation/parse';
+import { parseVerdict } from '../app/.server/moderation/parse';
 
 const good = { isBench: true, unsafe: false, hasPeopleOrPlates: false };
 
@@ -1822,7 +2006,7 @@ describe('parseVerdict', () => {
 });
 ```
 
-- [ ] **Step 4: Run to verify failure, then implement `src/lib/server/moderation/parse.ts`**
+- [ ] **Step 4: Run to verify failure, then implement `app/.server/moderation/parse.ts`**
 
 Run: `npx vitest run test/parse-verdict.test.ts`
 Expected: FAIL, module not found.
@@ -1856,7 +2040,7 @@ export function parseVerdict(raw: unknown): Verdict {
 Run: `npx vitest run test/parse-verdict.test.ts`
 Expected: 9 tests pass.
 
-- [ ] **Step 5: Implement `src/lib/server/moderation/workers-ai.ts`**
+- [ ] **Step 5: Implement `app/.server/moderation/workers-ai.ts`**
 
 Use the model id and body shape that passed the trial. The code below is the shape from Step 1.
 
@@ -1913,7 +2097,7 @@ export class WorkersAiModerator implements Moderator {
 }
 ```
 
-- [ ] **Step 6: Implement `src/lib/server/moderation/index.ts`**
+- [ ] **Step 6: Implement `app/.server/moderation/index.ts`**
 
 ```ts
 import type { Moderator } from '../types';
@@ -1932,7 +2116,7 @@ Run: `npm test`
 Expected: all tests pass.
 
 ```bash
-git add scripts/moderation-trial.mjs src/lib/server/moderation test/parse-verdict.test.ts
+git add scripts/moderation-trial.mjs app/.server/moderation test/parse-verdict.test.ts
 git commit -m "feat: add Workers AI moderator (trialled with <model id>)"
 ```
 
@@ -1941,11 +2125,12 @@ git commit -m "feat: add Workers AI moderator (trialled with <model id>)"
 ### Task 7: Photo access rules and the public API routes
 
 **Files:**
-- Create: `src/lib/server/access.ts`, `src/routes/photos/[key]/[size]/+server.ts`, `src/routes/api/benches/+server.ts`
+- Create: `app/.server/access.ts`, `app/routes/photos.ts`, `app/routes/api.benches.ts`
+- Modify: `app/routes.ts`
 - Test: `test/access.test.ts`
 
 **Interfaces:**
-- Consumes: `getBenchByPhotoKey`, `listPublishedInBox`, `getPhoto`, `createBench`, `getModerator`, `bindings`, `requireUser`, `requireSameOrigin`.
+- Consumes: `getBenchByPhotoKey`, `listPublishedInBox`, `getPhoto`, `createBench`, `getModerator`, `bindings`, `currentUser`, `requireUser`, `requireSameOrigin`.
 - Produces:
   ```ts
   function canViewPhoto(bench: Pick<Bench, 'status' | 'userId'>, viewer: User | null): boolean;
@@ -1958,10 +2143,10 @@ git commit -m "feat: add Workers AI moderator (trialled with <model id>)"
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { canViewPhoto, servePhoto } from '../src/lib/server/access';
-import { getBench, setBenchStatus } from '../src/lib/server/benches';
-import { CLEAN, FakeModerator } from '../src/lib/server/moderation/fake';
-import { createBench } from '../src/lib/server/upload';
+import { canViewPhoto, servePhoto } from '../app/.server/access';
+import { getBench, setBenchStatus } from '../app/.server/benches';
+import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { createBench } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 async function upload(verdict = CLEAN) {
@@ -2033,7 +2218,7 @@ describe('servePhoto', () => {
 });
 ```
 
-- [ ] **Step 2: Run to verify failure, then implement `src/lib/server/access.ts`**
+- [ ] **Step 2: Run to verify failure, then implement `app/.server/access.ts`**
 
 Run: `npx vitest run test/access.test.ts`
 Expected: FAIL, module not found.
@@ -2082,86 +2267,94 @@ Expected: 7 tests pass.
 
 Note for the spec's caching rule: a published photo cached by a browser for a year stays visible in that browser after it is unpublished. That is accepted; the server stops serving it immediately.
 
-- [ ] **Step 3: Add the photo route `src/routes/photos/[key]/[size]/+server.ts`**
+- [ ] **Step 3: Add the photo route `app/routes/photos.ts`**
 
 ```ts
-import { servePhoto } from '$lib/server/access';
-import { bindings } from '$lib/server/guard';
-import type { RequestHandler } from './$types';
+import { servePhoto } from "~/.server/access";
+import { bindings, currentUser } from "~/.server/guard";
+import type { Route } from "./+types/photos";
 
-export const GET: RequestHandler = (event) => {
-	const env = bindings(event);
-	return servePhoto(env.DB, env.PHOTOS, event.locals.user, event.params.key, event.params.size);
-};
+export function loader({ params, context }: Route.LoaderArgs) {
+  const env = bindings();
+  return servePhoto(env.DB, env.PHOTOS, currentUser(context), params.key, params.size);
+}
 ```
 
-- [ ] **Step 4: Add the benches API `src/routes/api/benches/+server.ts`**
+- [ ] **Step 4: Add the benches API `app/routes/api.benches.ts`**
 
 ```ts
-import { error, json } from '@sveltejs/kit';
-import { listPublishedInBox } from '$lib/server/benches';
-import { bindings, requireSameOrigin, requireUser } from '$lib/server/guard';
-import { getModerator } from '$lib/server/moderation';
-import { createBench } from '$lib/server/upload';
-import type { RequestHandler } from './$types';
+import { listPublishedInBox } from "~/.server/benches";
+import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
+import { getModerator } from "~/.server/moderation";
+import { createBench } from "~/.server/upload";
+import type { Route } from "./+types/api.benches";
 
-export const GET: RequestHandler = async (event) => {
-	const parts = (event.url.searchParams.get('bbox') ?? '').split(',').map(Number);
-	const [w, s, e, n] = parts;
-	const valid =
-		parts.length === 4 &&
-		parts.every(Number.isFinite) &&
-		s < n && s >= -90 && n <= 90 &&
-		w >= -180 && w <= 180 && e >= -180 && e <= 180;
-	if (!valid) throw error(400, 'bbox must be w,s,e,n in degrees.');
+const bad = (message: string) => Response.json({ message }, { status: 400 });
 
-	const benches = await listPublishedInBox(bindings(event).DB, { w, s, e, n });
-	return json(
-		{
-			type: 'FeatureCollection',
-			features: benches.map((b) => ({
-				type: 'Feature',
-				geometry: { type: 'Point', coordinates: [b.lng, b.lat] },
-				properties: { id: b.id, note: b.note, displayName: b.displayName, added: b.added, photoKey: b.photoKey }
-			}))
-		},
-		{ headers: { 'cache-control': 'public, max-age=60' } }
-	);
-};
+export async function loader({ request }: Route.LoaderArgs) {
+  const parts = (new URL(request.url).searchParams.get("bbox") ?? "").split(",").map(Number);
+  const [w, s, e, n] = parts;
+  const valid =
+    parts.length === 4 &&
+    parts.every(Number.isFinite) &&
+    s < n && s >= -90 && n <= 90 &&
+    w >= -180 && w <= 180 && e >= -180 && e <= 180;
+  if (!valid) return bad("bbox must be w,s,e,n in degrees.");
 
-export const POST: RequestHandler = async (event) => {
-	requireSameOrigin(event);
-	const user = requireUser(event);
-	const env = bindings(event);
+  const benches = await listPublishedInBox(bindings().DB, { w, s, e, n });
+  return Response.json(
+    {
+      type: "FeatureCollection",
+      features: benches.map((b) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [b.lng, b.lat] },
+        properties: { id: b.id, note: b.note, displayName: b.displayName, added: b.added, photoKey: b.photoKey },
+      })),
+    },
+    { headers: { "cache-control": "public, max-age=60" } },
+  );
+}
 
-	const form = await event.request.formData();
-	const main = form.get('main');
-	const thumb = form.get('thumb');
-	if (!(main instanceof File) || !(thumb instanceof File)) throw error(400, 'Photo missing.');
-	const noteField = form.get('note');
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const user = requireUser(context);
+  const env = bindings();
 
-	const result = await createBench(
-		{ db: env.DB, bucket: env.PHOTOS, moderator: getModerator(env) },
-		user,
-		{
-			main: new Uint8Array(await main.arrayBuffer()),
-			thumb: new Uint8Array(await thumb.arrayBuffer()),
-			lat: Number(form.get('lat')),
-			lng: Number(form.get('lng')),
-			note: typeof noteField === 'string' ? noteField : null
-		}
-	);
+  const form = await request.formData();
+  const main = form.get("main");
+  const thumb = form.get("thumb");
+  if (!(main instanceof File) || !(thumb instanceof File)) return bad("Photo missing.");
+  const noteField = form.get("note");
 
-	if (result.kind === 'error') {
-		return json({ message: result.message, resetAt: result.resetAt }, { status: result.httpStatus });
-	}
-	return json(result, { status: 201 });
-};
+  const result = await createBench(
+    { db: env.DB, bucket: env.PHOTOS, moderator: getModerator(env) },
+    user,
+    {
+      main: new Uint8Array(await main.arrayBuffer()),
+      thumb: new Uint8Array(await thumb.arrayBuffer()),
+      lat: Number(form.get("lat")),
+      lng: Number(form.get("lng")),
+      note: typeof noteField === "string" ? noteField : null,
+    },
+  );
+
+  if (result.kind === "error") {
+    return Response.json({ message: result.message, resetAt: result.resetAt }, { status: result.httpStatus });
+  }
+  return Response.json(result, { status: 201 });
+}
+```
+
+Add both to `app/routes.ts`, after the `auth` routes:
+
+```ts
+  route("api/benches", "routes/api.benches.ts"),
+  route("photos/:key/:size", "routes/photos.ts"),
 ```
 
 - [ ] **Step 5: Verify the build and the endpoint**
 
-Run: `npm run build`
+Run: `npx react-router typegen && npm run typecheck && npm run build`
 Expected: succeeds with no type errors.
 
 Run: `npm run dev`, then `curl "http://localhost:5173/api/benches?bbox=-10,49,2,61"`
@@ -2170,10 +2363,13 @@ Expected: `{"type":"FeatureCollection","features":[]}`.
 Run: `curl -i "http://localhost:5173/api/benches?bbox=1,2,3"`
 Expected: status 400.
 
+Run: `curl -i -X POST "http://localhost:5173/api/benches"`
+Expected: status 403 (no `Origin` header, so the cross-site check refuses it).
+
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/server/access.ts src/routes/photos src/routes/api test/access.test.ts
+git add app/.server/access.ts app/routes/photos.ts app/routes/api.benches.ts app/routes.ts test/access.test.ts
 git commit -m "feat: add photo access rules, GeoJSON endpoint and upload endpoint"
 ```
 
@@ -2182,7 +2378,8 @@ git commit -m "feat: add photo access rules, GeoJSON endpoint and upload endpoin
 ### Task 8: Reports, moderation lifecycle and the admin page
 
 **Files:**
-- Create: `src/lib/server/reports.ts`, `src/lib/server/lifecycle.ts`, `src/routes/api/benches/[id]/report/+server.ts`, `src/routes/admin/+page.server.ts`, `src/routes/admin/+page.svelte`
+- Create: `app/.server/reports.ts`, `app/.server/lifecycle.ts`, `app/routes/api.benches.report.ts`
+- Modify: `app/routes/admin.tsx` (replace the mock data with a loader and an action), `app/routes.ts`
 - Test: `test/reports.test.ts`, `test/lifecycle.test.ts`
 
 **Interfaces:**
@@ -2201,6 +2398,7 @@ git commit -m "feat: add photo access rules, GeoJSON endpoint and upload endpoin
   function banUser(db: D1Database, bucket: R2Bucket, userId: string): Promise<void>;
   function deleteAccount(db: D1Database, bucket: R2Bucket, userId: string): Promise<void>;
   ```
+- HTTP: `POST /api/benches/:id/report` with JSON `{ reason }`, returning `{ outcome }`. Page `/admin` with an action that takes form fields `intent` (`approve`, `reject` or `ban`), `benchId` and `userId`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -2209,8 +2407,8 @@ git commit -m "feat: add photo access rules, GeoJSON endpoint and upload endpoin
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { getBench, insertBench, setBenchStatus } from '../src/lib/server/benches';
-import { listQueue, reportBench } from '../src/lib/server/reports';
+import { getBench, insertBench, setBenchStatus } from '../app/.server/benches';
+import { listQueue, reportBench } from '../app/.server/reports';
 import { makeUser } from './helpers';
 
 async function published() {
@@ -2267,14 +2465,14 @@ describe('reportBench', () => {
 ```ts
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { createSession, validateSession } from '../src/lib/server/auth/session';
-import { getBench, listByUser } from '../src/lib/server/benches';
-import { approveBench, banUser, deleteAccount, rejectBench, removeBench } from '../src/lib/server/lifecycle';
-import { CLEAN, FakeModerator } from '../src/lib/server/moderation/fake';
-import { getPhoto } from '../src/lib/server/photos';
-import { reportBench } from '../src/lib/server/reports';
-import type { User } from '../src/lib/server/types';
-import { createBench } from '../src/lib/server/upload';
+import { createSession, validateSession } from '../app/.server/auth/session';
+import { getBench, listByUser } from '../app/.server/benches';
+import { approveBench, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
+import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { getPhoto } from '../app/.server/photos';
+import { reportBench } from '../app/.server/reports';
+import type { User } from '../app/.server/types';
+import { createBench } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 async function upload(owner: User, verdict = CLEAN) {
@@ -2362,7 +2560,7 @@ describe('lifecycle', () => {
 Run: `npx vitest run test/reports.test.ts test/lifecycle.test.ts`
 Expected: FAIL, modules not found.
 
-- [ ] **Step 3: Implement `src/lib/server/reports.ts`**
+- [ ] **Step 3: Implement `app/.server/reports.ts`**
 
 ```ts
 import { getBench } from './benches';
@@ -2433,7 +2631,7 @@ export async function listQueue(db: D1Database): Promise<QueueItem[]> {
 }
 ```
 
-- [ ] **Step 4: Implement `src/lib/server/lifecycle.ts`**
+- [ ] **Step 4: Implement `app/.server/lifecycle.ts`**
 
 ```ts
 import { deleteBenchRow, getBench, setBenchStatus } from './benches';
@@ -2488,119 +2686,197 @@ export async function deleteAccount(db: D1Database, bucket: R2Bucket, userId: st
 Run: `npx vitest run test/reports.test.ts test/lifecycle.test.ts`
 Expected: 9 tests pass.
 
-- [ ] **Step 6: Add the report route `src/routes/api/benches/[id]/report/+server.ts`**
+- [ ] **Step 6: Add the report route `app/routes/api.benches.report.ts`**
 
 ```ts
-import { error, json } from '@sveltejs/kit';
-import { bindings, requireSameOrigin, requireUser } from '$lib/server/guard';
-import { reportBench } from '$lib/server/reports';
-import type { RequestHandler } from './$types';
+import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
+import { reportBench } from "~/.server/reports";
+import type { Route } from "./+types/api.benches.report";
 
-export const POST: RequestHandler = async (event) => {
-	requireSameOrigin(event);
-	const user = requireUser(event);
-	const body = (await event.request.json().catch(() => null)) as { reason?: unknown } | null;
-	const reason = typeof body?.reason === 'string' ? body.reason : '';
-	const outcome = await reportBench(bindings(event).DB, event.params.id, user, reason);
-	if (outcome === 'not_found') throw error(404, 'Bench not found.');
-	if (outcome === 'invalid_reason') throw error(400, 'Please give a reason of up to 280 characters.');
-	return json({ outcome });
-};
+export async function action({ request, params, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const user = requireUser(context);
+  const body = (await request.json().catch(() => null)) as { reason?: unknown } | null;
+  const reason = typeof body?.reason === "string" ? body.reason : "";
+  const outcome = await reportBench(bindings().DB, params.id, user, reason);
+  if (outcome === "not_found") return Response.json({ message: "Bench not found." }, { status: 404 });
+  if (outcome === "invalid_reason") {
+    return Response.json({ message: "Please give a reason of up to 280 characters." }, { status: 400 });
+  }
+  return Response.json({ outcome });
+}
 ```
 
-- [ ] **Step 7: Add the admin page**
-
-`src/routes/admin/+page.server.ts`:
+Add it to `app/routes.ts`, after `api/benches`:
 
 ```ts
-import { fail } from '@sveltejs/kit';
-import { bindings, requireAdmin } from '$lib/server/guard';
-import { approveBench, banUser, rejectBench } from '$lib/server/lifecycle';
-import { listQueue } from '$lib/server/reports';
-import type { Actions, PageServerLoad } from './$types';
+  route("api/benches/:id/report", "routes/api.benches.report.ts"),
+```
 
-export const load: PageServerLoad = async (event) => {
-	requireAdmin(event);
-	return { queue: await listQueue(bindings(event).DB) };
-};
+- [ ] **Step 7: Wire the admin page to real data**
 
-async function field(request: Request, name: string): Promise<string | null> {
-	const value = (await request.formData()).get(name);
-	return typeof value === 'string' && value ? value : null;
+The layout of `app/routes/admin.tsx` is approved; keep its markup and classes. Replace the whole file with this version, which swaps the mock queue for a loader and an action and moves each card into a component with its own fetcher:
+
+```tsx
+import { CheckIcon, CircleCheckIcon, EllipsisIcon, FlagIcon, ShieldAlertIcon, UserXIcon, XIcon } from "lucide-react";
+import { useFetcher } from "react-router";
+import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
+import { approveBench, banUser, rejectBench } from "~/.server/lifecycle";
+import { listQueue, type QueueItem } from "~/.server/reports";
+import { AppHeader } from "~/components/app-header";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Card, CardFooter, CardPanel } from "~/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import type { Route } from "./+types/admin";
+
+export function meta() {
+  return [{ title: "Review queue · GeoBenching" }];
 }
 
-export const actions: Actions = {
-	approve: async (event) => {
-		requireAdmin(event);
-		const id = await field(event.request, 'benchId');
-		if (!id) return fail(400);
-		await approveBench(bindings(event).DB, id);
-	},
-	reject: async (event) => {
-		requireAdmin(event);
-		const id = await field(event.request, 'benchId');
-		if (!id) return fail(400);
-		const env = bindings(event);
-		await rejectBench(env.DB, env.PHOTOS, id);
-	},
-	ban: async (event) => {
-		const admin = requireAdmin(event);
-		const id = await field(event.request, 'userId');
-		if (!id || id === admin.id) return fail(400);
-		const env = bindings(event);
-		await banUser(env.DB, env.PHOTOS, id);
-	}
-};
+export async function loader({ context }: Route.LoaderArgs) {
+  requireAdmin(context);
+  return { queue: await listQueue(bindings().DB) };
+}
+
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const admin = requireAdmin(context);
+  const env = bindings();
+  const form = await request.formData();
+  const text = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" && value ? value : null;
+  };
+  const benchId = text("benchId");
+  const userId = text("userId");
+
+  switch (text("intent")) {
+    case "approve":
+      if (!benchId) break;
+      await approveBench(env.DB, benchId);
+      return { ok: true };
+    case "reject":
+      if (!benchId) break;
+      await rejectBench(env.DB, env.PHOTOS, benchId);
+      return { ok: true };
+    case "ban":
+      if (!userId || userId === admin.id) break;
+      await banUser(env.DB, env.PHOTOS, userId);
+      return { ok: true };
+  }
+  return Response.json({ message: "That action could not be carried out." }, { status: 400 });
+}
+
+function QueueCard({ item }: { item: QueueItem }) {
+  const fetcher = useFetcher();
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "approve" | "reject" | "ban") =>
+    fetcher.submit({ intent, benchId: item.id, userId: item.ownerId }, { method: "post" });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <a href={`/photos/${item.photoKey}/main`} target="_blank" rel="noopener">
+          <img src={`/photos/${item.photoKey}/main`} alt="Submitted bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+        </a>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">{item.note ?? "No note"}</p>
+            <p className="text-muted-foreground text-sm">Added by {item.ownerName}</p>
+          </div>
+          <Menu>
+            <MenuTrigger render={<Button aria-label="More actions" size="icon" variant="ghost" />}>
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem variant="destructive" disabled={busy} onClick={() => send("ban")}>
+                <UserXIcon />
+                Ban {item.ownerName} and reject all their benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+
+        {item.reportReasons.length > 0 ? (
+          <Alert variant="error">
+            <FlagIcon />
+            <AlertTitle>{item.reportReasons.length === 1 ? "Reported once" : `Reported ${item.reportReasons.length} times`}</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc ps-4">
+                {item.reportReasons.map((reason, index) => (
+                  <li key={index}>{reason}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert variant="warning">
+            <ShieldAlertIcon />
+            <AlertTitle>Held by the automated check</AlertTitle>
+            <AlertDescription>{item.moderationReason ?? "No reason was recorded."}</AlertDescription>
+          </Alert>
+        )}
+      </CardPanel>
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button variant="destructive-outline" disabled={busy} onClick={() => send("reject")}>
+          <XIcon />
+          Reject
+        </Button>
+        <Button disabled={busy} onClick={() => send("approve")}>
+          <CheckIcon />
+          Approve
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+export default function Admin({ loaderData }: Route.ComponentProps) {
+  const { queue } = loaderData;
+
+  return (
+    <div className="min-h-dvh">
+      <AppHeader title="Review queue" />
+      <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
+        <p className="text-muted-foreground text-sm">
+          {queue.length === 1 ? "1 bench is" : `${queue.length} benches are`} waiting for a decision.
+        </p>
+
+        {queue.length === 0 && (
+          <Empty className="py-16">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleCheckIcon />
+              </EmptyMedia>
+              <EmptyTitle>All clear</EmptyTitle>
+              <EmptyDescription>Nothing is waiting for review.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+
+        {queue.map((item) => (
+          <QueueCard key={item.id} item={item} />
+        ))}
+      </main>
+    </div>
+  );
+}
 ```
 
-`src/routes/admin/+page.svelte`:
-
-```svelte
-<script lang="ts">
-	let { data } = $props();
-</script>
-
-<h1>Review queue</h1>
-
-{#if data.queue.length === 0}
-	<p>Nothing is waiting for review.</p>
-{/if}
-
-{#each data.queue as item (item.id)}
-	<article>
-		<a href="/photos/{item.photoKey}/main" target="_blank" rel="noopener">
-			<img src="/photos/{item.photoKey}/thumb" alt="Submitted bench" width="200" />
-		</a>
-		<div>
-			<p><strong>{item.ownerName}</strong></p>
-			{#if item.note}<p>{item.note}</p>{/if}
-			{#if item.moderationReason}<p>Held because: {item.moderationReason}</p>{/if}
-			{#each item.reportReasons as reason}<p>Report: {reason}</p>{/each}
-			<form method="POST">
-				<input type="hidden" name="benchId" value={item.id} />
-				<input type="hidden" name="userId" value={item.ownerId} />
-				<button formaction="?/approve">Approve</button>
-				<button formaction="?/reject">Reject</button>
-				<button formaction="?/ban">Ban uploader</button>
-			</form>
-		</div>
-	</article>
-{/each}
-
-<style>
-	h1, p { margin: 0.5rem 1rem; }
-	article { display: flex; gap: 1rem; padding: 1rem; border-bottom: 1px solid #ddd; }
-	button { margin-right: 0.5rem; }
-</style>
-```
+After a successful action React Router reloads the loader, so the handled card leaves the list without extra code. Remove the `queue` export and the mock `QueueItem` interface from `app/mock/data.ts`; nothing else uses them.
 
 - [ ] **Step 8: Verify and commit**
 
-Run: `npm test && npm run build`
-Expected: all tests pass and the build succeeds.
+Run: `npx react-router typegen && npm test && npm run typecheck && npm run build`
+Expected: all tests pass, no type errors, and the build succeeds.
+
+Run: `npm run dev` and open `/admin` signed out, then signed in as a non-admin.
+Expected: an error page reading "Please sign in." and then "Admins only." To see the page itself, make the local user an admin: `npx wrangler d1 execute geobenching --local --command "UPDATE users SET role = 'admin';"` and reload. Expected: "0 benches are waiting for a decision." and the "All clear" panel.
 
 ```bash
-git add src/lib/server/reports.ts src/lib/server/lifecycle.ts src/routes/admin src/routes/api/benches/\[id\] test/reports.test.ts test/lifecycle.test.ts
+git add app/.server/reports.ts app/.server/lifecycle.ts app/routes/admin.tsx app/routes/api.benches.report.ts app/routes.ts app/mock/data.ts test/reports.test.ts test/lifecycle.test.ts
 git commit -m "feat: add reports, moderation lifecycle and admin review queue"
 ```
 
@@ -2609,190 +2885,352 @@ git commit -m "feat: add reports, moderation lifecycle and admin review queue"
 ### Task 9: Public map page
 
 **Files:**
-- Create: `src/lib/components/Map.svelte`
-- Modify: `src/routes/+page.svelte`
+- Create: `app/lib/maplibre.ts`, `app/lib/format.ts`, `app/components/bench-map.tsx`
+- Modify: `app/routes/home.tsx`, `app/mock/data.ts`
 
 **Interfaces:**
-- Consumes: `GET /api/benches?bbox=`, `GET /photos/:key/thumb`, `POST /api/benches/:id/report`; layout data `user`.
-- Produces: `<Map signedIn={boolean} />`.
+- Consumes: `GET /api/benches?bbox=`, `GET /photos/:key/main`, `POST /api/benches/:id/report`; `useUser()`.
+- Produces:
+  ```ts
+  // app/lib/maplibre.ts
+  const STYLE_URL: string;
+  function loadMapLibre(): Promise<typeof import("maplibre-gl")>;   // registers the worker
+  function collapseAttribution(map: Map): void;
+  // app/lib/format.ts
+  function formatMonth(added: string): string;                      // "2026-11" -> "November 2026"
+  // app/components/bench-map.tsx
+  interface BenchSummary { id: string; note: string | null; displayName: string; added: string; photoKey: string }
+  function BenchMap(props: { selectedId: string | null; onSelect: (bench: BenchSummary) => void }): JSX.Element;
+  ```
+
+The approved home screen (`docs/mockups/map-home.png`, `map-drawer.png`) keeps its floating header, its "Add a bench" button and its bottom drawer. This task swaps the eight mock markers for live data with clustering, shows the real photo in the drawer, and adds a reason field to the report button, which the report endpoint requires.
 
 There are no automated tests for this task; it is verified in the browser.
 
-- [ ] **Step 1: Write `src/lib/components/Map.svelte`**
+- [ ] **Step 1: Write the shared map helper `app/lib/maplibre.ts`**
 
-```svelte
-<script lang="ts">
-	import { onMount } from 'svelte';
-	import 'maplibre-gl/dist/maplibre-gl.css';
-	import type { GeoJSONSource, Map as MlMap, StyleSpecification } from 'maplibre-gl';
+```ts
+import type { Map as MlMap } from "maplibre-gl";
 
-	let { signedIn = false }: { signedIn?: boolean } = $props();
+export const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
-	const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-	const BLANK_STYLE: StyleSpecification = {
-		version: 8,
-		sources: {},
-		layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e9ecef' } }]
-	};
-	const EMPTY = { type: 'FeatureCollection' as const, features: [] };
+/**
+ * MapLibre 6 finds its worker relative to its own file, which breaks once Vite bundles it.
+ * Let Vite bundle the worker and tell MapLibre where it ended up.
+ */
+export async function loadMapLibre() {
+  const [lib, worker] = await Promise.all([
+    import("maplibre-gl"),
+    import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
+  ]);
+  lib.setWorkerUrl(worker.default);
+  return lib;
+}
 
-	let container: HTMLDivElement;
-	let baseMapFailed = $state(false);
-
-	type Props = { id: string; note: string | null; displayName: string; added: string; photoKey: string };
-
-	function popupContent(p: Props): HTMLElement {
-		const root = document.createElement('div');
-		const img = document.createElement('img');
-		img.src = `/photos/${p.photoKey}/thumb`;
-		img.alt = 'Bench';
-		img.style.cssText = 'width:200px;max-width:100%;display:block';
-		const link = document.createElement('a');
-		link.href = `/photos/${p.photoKey}/main`;
-		link.target = '_blank';
-		link.rel = 'noopener';
-		link.append(img);
-		root.append(link);
-		if (p.note) {
-			const note = document.createElement('p');
-			note.textContent = p.note;
-			root.append(note);
-		}
-		const by = document.createElement('p');
-		by.textContent = `Added by ${p.displayName}, ${p.added}`;
-		root.append(by);
-		if (signedIn) {
-			const report = document.createElement('button');
-			report.textContent = 'Report';
-			report.addEventListener('click', async () => {
-				const reason = window.prompt('Why are you reporting this bench?');
-				if (!reason) return;
-				const res = await fetch(`/api/benches/${p.id}/report`, {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ reason })
-				});
-				report.textContent = res.ok ? 'Reported, thank you' : 'Could not report';
-				report.disabled = true;
-			});
-			root.append(report);
-		}
-		return root;
-	}
-
-	onMount(() => {
-		let map: MlMap | undefined;
-		let cancelled = false;
-
-		(async () => {
-			const maplibregl = (await import('maplibre-gl')).default;
-			if (cancelled) return;
-
-			map = new maplibregl.Map({ container, style: STYLE_URL, center: [-2, 54], zoom: 5 });
-			map.addControl(new maplibregl.NavigationControl(), 'top-right');
-			map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), 'top-right');
-
-			let styleReady = false;
-			map.on('error', () => {
-				baseMapFailed = true;
-				if (!styleReady) map!.setStyle(BLANK_STYLE);
-			});
-
-			const refresh = async () => {
-				const b = map!.getBounds();
-				const south = Math.max(-90, b.getSouth());
-				const north = Math.min(90, b.getNorth());
-				const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
-				const wholeWorld = b.getEast() - b.getWest() >= 360;
-				const bbox = wholeWorld
-					? [-180, south, 180, north]
-					: [wrap(b.getWest()), south, wrap(b.getEast()), north];
-				const res = await fetch(`/api/benches?bbox=${bbox.map((n) => n.toFixed(4)).join(',')}`);
-				if (!res.ok) return;
-				(map!.getSource('benches') as GeoJSONSource | undefined)?.setData(await res.json());
-			};
-
-			map.on('style.load', () => {
-				styleReady = true;
-				const m = map!;
-				m.addSource('benches', { type: 'geojson', data: EMPTY, cluster: true, clusterRadius: 40, clusterMaxZoom: 14 });
-				m.addLayer({
-					id: 'clusters', type: 'circle', source: 'benches', filter: ['has', 'point_count'],
-					paint: { 'circle-color': '#2f6f4f', 'circle-opacity': 0.85, 'circle-radius': ['step', ['get', 'point_count'], 14, 10, 18, 50, 24] }
-				});
-				if (!baseMapFailed) {
-					m.addLayer({
-						id: 'cluster-count', type: 'symbol', source: 'benches', filter: ['has', 'point_count'],
-						layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12, 'text-font': ['Noto Sans Regular'] },
-						paint: { 'text-color': '#ffffff' }
-					});
-				}
-				m.addLayer({
-					id: 'bench', type: 'circle', source: 'benches', filter: ['!', ['has', 'point_count']],
-					paint: { 'circle-color': '#2f6f4f', 'circle-radius': 7, 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' }
-				});
-				refresh();
-			});
-
-			map.on('moveend', refresh);
-
-			map.on('click', 'clusters', async (e) => {
-				const feature = e.features?.[0];
-				if (!feature) return;
-				const source = map!.getSource('benches') as GeoJSONSource;
-				const zoom = await source.getClusterExpansionZoom(feature.properties!.cluster_id);
-				map!.easeTo({ center: (feature.geometry as GeoJSON.Point).coordinates as [number, number], zoom });
-			});
-
-			map.on('click', 'bench', (e) => {
-				const feature = e.features?.[0];
-				if (!feature) return;
-				new maplibregl.Popup({ maxWidth: '240px' })
-					.setLngLat((feature.geometry as GeoJSON.Point).coordinates as [number, number])
-					.setDOMContent(popupContent(feature.properties as Props))
-					.addTo(map!);
-			});
-
-			for (const layer of ['clusters', 'bench']) {
-				map.on('mouseenter', layer, () => (map!.getCanvas().style.cursor = 'pointer'));
-				map.on('mouseleave', layer, () => (map!.getCanvas().style.cursor = ''));
-			}
-		})();
-
-		return () => {
-			cancelled = true;
-			map?.remove();
-		};
-	});
-</script>
-
-{#if baseMapFailed}
-	<p class="banner">The base map is unavailable right now. Benches are still shown.</p>
-{/if}
-<div class="map" bind:this={container}></div>
-
-<style>
-	.map { width: 100%; height: 100%; }
-	.banner { position: absolute; z-index: 2; margin: 0.5rem; padding: 0.5rem 0.75rem; background: #fff3cd; border-radius: 4px; }
-</style>
+/**
+ * Starts the attribution collapsed to its "i" button so it does not sit under other controls.
+ * Done on load because MapLibre re-expands it during its first resize.
+ */
+export function collapseAttribution(map: MlMap): void {
+  map.once("load", () => {
+    const attribution = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    attribution?.classList.remove("maplibregl-compact-show");
+    attribution?.removeAttribute("open");
+  });
+}
 ```
 
-If the `liberty` style uses a different font stack, read the `text-font` value from any symbol layer in `https://tiles.openfreemap.org/styles/liberty` and use that in `cluster-count`.
+- [ ] **Step 2: Move `formatMonth` to `app/lib/format.ts`**
 
-- [ ] **Step 2: Use it on the home page `src/routes/+page.svelte`**
-
-```svelte
-<script lang="ts">
-	import Map from '$lib/components/Map.svelte';
-	let { data } = $props();
-</script>
-
-<svelte:head><title>GeoBenching</title></svelte:head>
-
-<Map signedIn={data.user !== null} />
+```ts
+/** "2026-11" -> "November 2026" */
+export function formatMonth(added: string): string {
+  const [year, month] = added.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
 ```
 
-- [ ] **Step 3: Verify in the browser**
+Remove `formatMonth`, `benches` and `MockBench` from `app/mock/data.ts`.
+
+- [ ] **Step 3: Write `app/components/bench-map.tsx`**
+
+```tsx
+import { useEffect, useRef, useState } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type { GeoJSONSource, Map as MlMap, StyleSpecification } from "maplibre-gl";
+import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
+
+export interface BenchSummary {
+  id: string;
+  note: string | null;
+  displayName: string;
+  added: string;
+  photoKey: string;
+}
+
+// Map layers cannot read CSS variables. This is emerald-700, the same colour as --primary.
+const GREEN = "#047857";
+const BLANK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [{ id: "background", type: "background", paint: { "background-color": "#e9ecef" } }],
+};
+const EMPTY = { type: "FeatureCollection" as const, features: [] };
+const selectedFilter = (id: string | null) => ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
+
+export function BenchMap({ selectedId, onSelect }: { selectedId: string | null; onSelect: (bench: BenchSummary) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const onSelectRef = useRef(onSelect);
+  const selectedIdRef = useRef(selectedId);
+  onSelectRef.current = onSelect;
+  selectedIdRef.current = selectedId;
+  const [baseMapFailed, setBaseMapFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let map: MlMap | undefined;
+
+    (async () => {
+      const lib = await loadMapLibre();
+      if (cancelled || !containerRef.current) return;
+
+      const m = new lib.Map({
+        container: containerRef.current,
+        style: STYLE_URL,
+        center: [-2, 54],
+        zoom: 5,
+        attributionControl: { compact: true },
+      });
+      map = m;
+      mapRef.current = m;
+      collapseAttribution(m);
+      m.addControl(new lib.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "bottom-left");
+
+      let styleReady = false;
+      let failed = false;
+      m.on("error", () => {
+        failed = true;
+        setBaseMapFailed(true);
+        if (!styleReady) m.setStyle(BLANK_STYLE);
+      });
+
+      const refresh = async () => {
+        const b = m.getBounds();
+        const south = Math.max(-90, b.getSouth());
+        const north = Math.min(90, b.getNorth());
+        const wrap = (lng: number) => ((((lng + 180) % 360) + 360) % 360) - 180;
+        const wholeWorld = b.getEast() - b.getWest() >= 360;
+        const bbox = wholeWorld ? [-180, south, 180, north] : [wrap(b.getWest()), south, wrap(b.getEast()), north];
+        const res = await fetch(`/api/benches?bbox=${bbox.map((n) => n.toFixed(4)).join(",")}`).catch(() => null);
+        if (!res?.ok || cancelled) return;
+        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(await res.json());
+      };
+
+      m.on("style.load", () => {
+        styleReady = true;
+        m.addSource("benches", { type: "geojson", data: EMPTY, cluster: true, clusterRadius: 40, clusterMaxZoom: 14 });
+        m.addLayer({
+          id: "clusters", type: "circle", source: "benches", filter: ["has", "point_count"],
+          paint: { "circle-color": GREEN, "circle-opacity": 0.85, "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 50, 26] },
+        });
+        if (!failed) {
+          m.addLayer({
+            id: "cluster-count", type: "symbol", source: "benches", filter: ["has", "point_count"],
+            layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 13, "text-font": ["Noto Sans Regular"] },
+            paint: { "text-color": "#ffffff" },
+          });
+        }
+        m.addLayer({
+          id: "bench-selected", type: "circle", source: "benches", filter: selectedFilter(selectedIdRef.current),
+          paint: { "circle-color": GREEN, "circle-opacity": 0.3, "circle-radius": 22 },
+        });
+        m.addLayer({
+          id: "bench", type: "circle", source: "benches", filter: ["!", ["has", "point_count"]],
+          paint: { "circle-color": GREEN, "circle-radius": 11, "circle-stroke-width": 3, "circle-stroke-color": "#ffffff" },
+        });
+        refresh();
+      });
+
+      m.on("moveend", refresh);
+
+      m.on("click", "clusters", async (event) => {
+        const feature = event.features?.[0];
+        if (!feature) return;
+        const source = m.getSource("benches") as GeoJSONSource;
+        const zoom = await source.getClusterExpansionZoom(feature.properties.cluster_id);
+        m.easeTo({ center: (feature.geometry as GeoJSON.Point).coordinates as [number, number], zoom });
+      });
+
+      m.on("click", "bench", (event) => {
+        const p = event.features?.[0]?.properties;
+        if (!p) return;
+        onSelectRef.current({
+          id: String(p.id),
+          note: typeof p.note === "string" ? p.note : null,
+          displayName: String(p.displayName),
+          added: String(p.added),
+          photoKey: String(p.photoKey),
+        });
+      });
+
+      for (const layer of ["clusters", "bench"]) {
+        m.on("mouseenter", layer, () => (m.getCanvas().style.cursor = "pointer"));
+        m.on("mouseleave", layer, () => (m.getCanvas().style.cursor = ""));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      map?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map?.getLayer("bench-selected")) map.setFilter("bench-selected", selectedFilter(selectedId));
+  }, [selectedId]);
+
+  return (
+    <>
+      {baseMapFailed && (
+        <p className="absolute inset-x-3 top-20 z-10 mx-auto max-w-md rounded-xl border bg-background px-3 py-2 text-center text-sm shadow-md">
+          The base map is unavailable right now. Benches are still shown.
+        </p>
+      )}
+      <div ref={containerRef} className="size-full" />
+    </>
+  );
+}
+```
+
+The marker sizes match the mockup's 28px dots. If the `positron` style uses a different font stack, read the `text-font` value from any symbol layer in `https://tiles.openfreemap.org/styles/positron` and use that in `cluster-count`. If TypeScript rejects the `selectedFilter` cast, type its return as `FilterSpecification` from `maplibre-gl`.
+
+- [ ] **Step 4: Replace `app/routes/home.tsx`**
+
+```tsx
+import { CameraIcon, FlagIcon } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router";
+import { AppHeader } from "~/components/app-header";
+import { BenchMap, type BenchSummary } from "~/components/bench-map";
+import { Button } from "~/components/ui/button";
+import { Drawer, DrawerDescription, DrawerFooter, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from "~/components/ui/drawer";
+import { Textarea } from "~/components/ui/textarea";
+import { formatMonth } from "~/lib/format";
+import { useUser } from "~/lib/session";
+
+export function meta() {
+  return [{ title: "GeoBenching" }, { name: "description", content: "A map of benches, one photo at a time." }];
+}
+
+type ReportState = "closed" | "open" | "sending" | "sent" | "failed";
+
+export default function Home() {
+  const signedIn = useUser() !== null;
+  const [selected, setSelected] = useState<BenchSummary | null>(null);
+  const [report, setReport] = useState<ReportState>("closed");
+  const [reason, setReason] = useState("");
+
+  function select(bench: BenchSummary | null) {
+    setReport("closed");
+    setReason("");
+    setSelected(bench);
+  }
+
+  async function sendReport() {
+    if (!selected || !reason.trim()) return;
+    setReport("sending");
+    const res = await fetch(`/api/benches/${selected.id}/report`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    setReport(res?.ok ? "sent" : "failed");
+  }
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden">
+      <AppHeader floating />
+
+      <BenchMap selectedId={selected?.id ?? null} onSelect={select} />
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {signedIn ? (
+          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<Link to="/add" />}>
+            <CameraIcon />
+            Add a bench
+          </Button>
+        ) : (
+          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<a href="/auth/google" />}>
+            <CameraIcon />
+            Sign in to add a bench
+          </Button>
+        )}
+      </div>
+
+      <Drawer open={selected !== null} onOpenChange={(open) => !open && select(null)}>
+        <DrawerPopup showBar className="mx-auto max-w-lg">
+          {selected && (
+            <>
+              <DrawerPanel className="pt-7! pb-0!">
+                <img
+                  src={`/photos/${selected.photoKey}/main`}
+                  alt={selected.note ?? "A bench"}
+                  className="aspect-4/3 w-full rounded-xl bg-muted object-cover"
+                />
+              </DrawerPanel>
+              <DrawerHeader>
+                <DrawerTitle>{selected.note ?? "A bench"}</DrawerTitle>
+                <DrawerDescription>
+                  Added by {selected.displayName}, {formatMonth(selected.added)}
+                </DrawerDescription>
+              </DrawerHeader>
+              {signedIn && (
+                <DrawerFooter>
+                  {report === "closed" && (
+                    <Button variant="ghost" size="sm" onClick={() => setReport("open")}>
+                      <FlagIcon />
+                      Report this bench
+                    </Button>
+                  )}
+                  {report === "sent" && <p className="text-muted-foreground text-sm">Reported, thank you.</p>}
+                  {(report === "open" || report === "sending" || report === "failed") && (
+                    <div className="flex w-full flex-col gap-2">
+                      <Textarea
+                        value={reason}
+                        maxLength={280}
+                        rows={2}
+                        placeholder="What is wrong with this bench?"
+                        onChange={(event) => setReason(event.target.value)}
+                      />
+                      {report === "failed" && <p className="text-destructive-foreground text-sm">The report could not be sent. Please try again.</p>}
+                      <div className="flex justify-end gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => setReport("closed")}>
+                          Cancel
+                        </Button>
+                        <Button size="sm" disabled={!reason.trim() || report === "sending"} onClick={sendReport}>
+                          Send report
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </DrawerFooter>
+              )}
+            </>
+          )}
+        </DrawerPopup>
+      </Drawer>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 5: Verify in the browser**
+
+Run: `npm run typecheck`
+Expected: no errors.
 
 Seed one published bench locally:
 
@@ -2800,18 +3238,18 @@ Seed one published bench locally:
 npx wrangler d1 execute geobenching --local --command "INSERT INTO users (id, google_sub, display_name, created_at) VALUES ('seed-user','seed-sub','Seed',0); INSERT INTO benches (id,user_id,lat,lng,note,photo_key,status,created_at) VALUES ('seed-bench','seed-user',51.5074,-0.1278,'Seed bench','00000000-0000-4000-8000-000000000000','published',1763510400000);"
 ```
 
-Run: `npm run dev` and open `http://localhost:5173`.
-Expected: the map loads; a marker appears in central London; clicking it shows "Seed bench" and "Added by Seed, 2025-11" (the photo is a broken image because the seed has no file); the browser console shows no Content Security Policy errors.
+Run: `npm run dev` and open `http://localhost:5173` at phone width (390 by 844 in the browser's device toolbar).
+Expected: the map loads with the floating header and the "Add a bench" button as in `docs/mockups/map-home.png`; a green marker appears in central London; clicking it opens the drawer with "Seed bench" and "Added by Seed, November 2025" (the photo area is an empty grey box because the seed has no file); signed in, "Report this bench" opens a reason field, and sending a reason shows "Reported, thank you."
 
 Then block `tiles.openfreemap.org` in browser devtools (Network, request blocking) and reload.
 Expected: grey background, the banner, and the marker still visible.
 
 Remove the seed: `npx wrangler d1 execute geobenching --local --command "DELETE FROM users WHERE id='seed-user';"`
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/components/Map.svelte src/routes/+page.svelte
+git add app/lib/maplibre.ts app/lib/format.ts app/components/bench-map.tsx app/routes/home.tsx app/mock/data.ts
 git commit -m "feat: add public map of published benches"
 ```
 
@@ -2820,266 +3258,428 @@ git commit -m "feat: add public map of published benches"
 ### Task 10: Add-a-bench page
 
 **Files:**
-- Create: `src/lib/client/image.ts`, `src/lib/components/PinPicker.svelte`, `src/routes/add/+page.server.ts`, `src/routes/add/+page.svelte`
+- Create: `app/lib/image.ts`, `app/components/pin-picker.tsx`
+- Modify: `app/routes/add.tsx`
+- Delete: `app/components/map-view.tsx`
 
 **Interfaces:**
-- Consumes: `POST /api/benches` (multipart `main`, `thumb`, `lat`, `lng`, `note`), which returns 201 `{ kind: 'created', benchId, status, message }` or an error status with `{ message, resetAt? }`.
+- Consumes: `POST /api/benches` (multipart `main`, `thumb`, `lat`, `lng`, `note`), which returns 201 `{ kind: 'created', benchId, status, message }` or an error status with `{ message, resetAt? }`; `requireSignedIn`; `loadMapLibre`, `STYLE_URL`, `collapseAttribution`.
 - Produces:
   ```ts
-  // image.ts
+  // app/lib/image.ts
   function readGps(file: Blob): Promise<{ lat: number; lng: number } | null>;
   function resizeToJpeg(file: Blob, maxEdge: number, maxBytes: number): Promise<Blob>;
   function prepareImages(file: Blob): Promise<{ main: Blob; thumb: Blob }>;
+  // app/components/pin-picker.tsx
+  function PinPicker(props: { pin: { lat: number; lng: number } | null; onPinChange: (pin: { lat: number; lng: number }) => void }): JSX.Element;
   ```
-  `<PinPicker bind:position />` where `position` is `{ lat: number; lng: number } | null`.
 
-This is browser-only code (canvas, camera, geolocation); it is verified by hand.
+The approved screen (`docs/mockups/add-ready.png`, `sheet2.png`) keeps its three numbered steps, its fixed "Add bench" button and its four result panels. This task replaces the fake submit with the real upload. It is browser-only code (canvas, camera, geolocation), verified by hand.
 
-- [ ] **Step 1: Write `src/lib/client/image.ts`**
+- [ ] **Step 1: Write `app/lib/image.ts`**
 
 ```ts
-import exifr from 'exifr';
+import exifr from "exifr";
 
 export async function readGps(file: Blob): Promise<{ lat: number; lng: number } | null> {
-	try {
-		const gps = await exifr.gps(file);
-		if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
-			return { lat: gps.latitude, lng: gps.longitude };
-		}
-	} catch {
-		// no readable EXIF: fall through
-	}
-	return null;
+  try {
+    const gps = await exifr.gps(file);
+    if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
+      return { lat: gps.latitude, lng: gps.longitude };
+    }
+  } catch {
+    // no readable EXIF: fall through
+  }
+  return null;
 }
 
 /** Re-encodes through a canvas, which drops all metadata, and steps quality down until it fits. */
 export async function resizeToJpeg(file: Blob, maxEdge: number, maxBytes: number): Promise<Blob> {
-	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-	const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-	const canvas = document.createElement('canvas');
-	canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-	canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-	bitmap.close();
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
 
-	for (const quality of [0.8, 0.7, 0.6, 0.5, 0.4]) {
-		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-		if (blob && blob.size <= maxBytes) return blob;
-	}
-	throw new Error('This photo could not be made small enough to upload.');
+  for (const quality of [0.8, 0.7, 0.6, 0.5, 0.4]) {
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob && blob.size <= maxBytes) return blob;
+  }
+  throw new Error("This photo could not be made small enough to upload.");
 }
 
 export async function prepareImages(file: Blob): Promise<{ main: Blob; thumb: Blob }> {
-	return {
-		main: await resizeToJpeg(file, 1600, 1_500_000),
-		thumb: await resizeToJpeg(file, 400, 150_000)
-	};
+  return {
+    main: await resizeToJpeg(file, 1600, 1_500_000),
+    thumb: await resizeToJpeg(file, 400, 150_000),
+  };
 }
 ```
 
-- [ ] **Step 2: Write `src/lib/components/PinPicker.svelte`**
+- [ ] **Step 2: Write `app/components/pin-picker.tsx`**
 
-```svelte
-<script lang="ts">
-	import { onMount } from 'svelte';
-	import 'maplibre-gl/dist/maplibre-gl.css';
-	import type { Map as MlMap, Marker } from 'maplibre-gl';
+This replaces `map-view.tsx`, whose bench-marker half is now `bench-map.tsx`.
 
-	let { position = $bindable<{ lat: number; lng: number } | null>(null) } = $props();
+```tsx
+import { useEffect, useRef } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type { Map as MlMap, Marker } from "maplibre-gl";
+import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
 
-	let container: HTMLDivElement;
-	let map: MlMap | undefined;
-	let marker: Marker | undefined;
-	let lib: typeof import('maplibre-gl').default | undefined;
+type Position = { lat: number; lng: number };
 
-	function place(p: { lat: number; lng: number }, recentre: boolean) {
-		if (!map || !lib) return;
-		if (!marker) {
-			marker = new lib.Marker({ draggable: true }).setLngLat([p.lng, p.lat]).addTo(map);
-			marker.on('dragend', () => {
-				const at = marker!.getLngLat();
-				position = { lat: at.lat, lng: at.lng };
-			});
-		} else {
-			marker.setLngLat([p.lng, p.lat]);
-		}
-		if (recentre) map.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) });
-	}
+/** A small map with one draggable pin. Tap the map or drag the pin to choose a location. */
+export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinChange: (pin: Position) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const libRef = useRef<typeof import("maplibre-gl") | null>(null);
+  const markerRef = useRef<Marker | null>(null);
+  const onPinChangeRef = useRef(onPinChange);
+  const pinRef = useRef(pin);
+  onPinChangeRef.current = onPinChange;
+  pinRef.current = pin;
 
-	$effect(() => {
-		if (position) place(position, true);
-	});
+  function place(at: Position) {
+    const map = mapRef.current;
+    const lib = libRef.current;
+    if (!map || !lib) return;
+    if (!markerRef.current) {
+      const marker = new lib.Marker({ draggable: true, color: "var(--primary)" }).setLngLat([at.lng, at.lat]).addTo(map);
+      marker.on("dragend", () => {
+        const moved = marker.getLngLat();
+        onPinChangeRef.current({ lat: moved.lat, lng: moved.lng });
+      });
+      markerRef.current = marker;
+    } else {
+      markerRef.current.setLngLat([at.lng, at.lat]);
+    }
+    map.easeTo({ center: [at.lng, at.lat], zoom: Math.max(map.getZoom(), 15.5) });
+  }
 
-	onMount(() => {
-		let cancelled = false;
-		(async () => {
-			lib = (await import('maplibre-gl')).default;
-			if (cancelled) return;
-			map = new lib.Map({
-				container,
-				style: 'https://tiles.openfreemap.org/styles/liberty',
-				center: position ? [position.lng, position.lat] : [-2, 54],
-				zoom: position ? 16 : 5
-			});
-			map.addControl(new lib.NavigationControl(), 'top-right');
-			map.on('click', (e) => {
-				position = { lat: e.lngLat.lat, lng: e.lngLat.lng };
-			});
-			if (position) place(position, false);
-		})();
-		return () => {
-			cancelled = true;
-			map?.remove();
-		};
-	});
-</script>
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const lib = await loadMapLibre();
+      if (cancelled || !containerRef.current) return;
+      libRef.current = lib;
+      const start = pinRef.current;
+      const map = new lib.Map({
+        container: containerRef.current,
+        style: STYLE_URL,
+        center: start ? [start.lng, start.lat] : [-2, 54],
+        zoom: start ? 15.5 : 5,
+        attributionControl: { compact: true },
+      });
+      mapRef.current = map;
+      collapseAttribution(map);
+      map.on("click", (event) => onPinChangeRef.current({ lat: event.lngLat.lat, lng: event.lngLat.lng }));
+      if (pinRef.current) place(pinRef.current);
+    })();
+    return () => {
+      cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
+      markerRef.current = null;
+    };
+    // The map is created once; later pin changes are handled by the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-<div class="picker" bind:this={container}></div>
+  useEffect(() => {
+    if (pin) place(pin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin?.lat, pin?.lng]);
 
-<style>
-	.picker { width: 100%; height: 40dvh; min-height: 240px; }
-</style>
+  return <div ref={containerRef} className="size-full" />;
+}
 ```
 
-- [ ] **Step 3: Write `src/routes/add/+page.server.ts`**
+Delete `app/components/map-view.tsx`.
 
-```ts
-import { redirect } from '@sveltejs/kit';
-import type { PageServerLoad } from './$types';
+- [ ] **Step 3: Replace `app/routes/add.tsx`**
 
-export const load: PageServerLoad = ({ locals }) => {
-	if (!locals.user) throw redirect(302, '/auth/google');
-	return {};
+The markup below is the approved mockup's. The changes are: a loader that requires sign-in, real photo handling, a location that can be missing, a real upload, and result panels driven by the server's answer.
+
+```tsx
+import { CameraIcon, CircleAlertIcon, CircleCheckIcon, CircleXIcon, ClockIcon, HourglassIcon, InfoIcon, MapPinIcon, RefreshCwIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { requireSignedIn } from "~/.server/guard";
+import { AppHeader } from "~/components/app-header";
+import { PinPicker } from "~/components/pin-picker";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Textarea } from "~/components/ui/textarea";
+import { prepareImages, readGps } from "~/lib/image";
+import type { Route } from "./+types/add";
+
+export function meta() {
+  return [{ title: "Add a bench · GeoBenching" }];
+}
+
+export function loader({ context }: Route.LoaderArgs) {
+  requireSignedIn(context);
+  return null;
+}
+
+type OutcomeKind = "published" | "pending" | "rejected" | "limit";
+type Position = { lat: number; lng: number };
+
+const OUTCOMES: Record<OutcomeKind, { icon: React.ReactNode; title: string; description: string; tone: string }> = {
+  published: {
+    icon: <CircleCheckIcon />,
+    title: "Your bench is on the map",
+    description: "Thanks for adding it. Anyone can see it now.",
+    tone: "bg-success/10 text-success-foreground",
+  },
+  pending: {
+    icon: <ClockIcon />,
+    title: "Waiting for review",
+    description: "A moderator will take a look before it appears on the map.",
+    tone: "bg-warning/10 text-warning-foreground",
+  },
+  rejected: {
+    icon: <CircleXIcon />,
+    title: "Photo not accepted",
+    description: "The photo has been removed.",
+    tone: "bg-destructive/10 text-destructive-foreground",
+  },
+  limit: {
+    icon: <HourglassIcon />,
+    title: "Daily limit reached",
+    description: "You can add 20 benches a day.",
+    tone: "bg-muted text-muted-foreground",
+  },
 };
+
+const NOTE_LIMIT = 280;
+const LOCATION_SOURCE = { photo: "From your photo", device: "From your device" } as const;
+
+function devicePosition(): Promise<Position | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  });
+}
+
+export default function Add() {
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const [file, setFile] = useState<File | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [pin, setPin] = useState<Position | null>(null);
+  const [source, setSource] = useState<keyof typeof LOCATION_SOURCE | "manual" | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string | null } | null>(null);
+
+  useEffect(() => () => void (photoUrl && URL.revokeObjectURL(photoUrl)), [photoUrl]);
+
+  async function onPick(event: React.ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0];
+    if (!picked) return;
+    setFile(picked);
+    setPhotoUrl(URL.createObjectURL(picked));
+    setError(null);
+    setLocating(true);
+    const fromPhoto = await readGps(picked);
+    const found = fromPhoto ?? (await devicePosition());
+    setLocating(false);
+    if (found) {
+      setPin(found);
+      setSource(fromPhoto ? "photo" : "device");
+    }
+  }
+
+  async function submit() {
+    if (!file || !pin) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { main, thumb } = await prepareImages(file);
+      const form = new FormData();
+      form.set("main", main, "main.jpg");
+      form.set("thumb", thumb, "thumb.jpg");
+      form.set("lat", String(pin.lat));
+      form.set("lng", String(pin.lng));
+      form.set("note", note);
+      const res = await fetch("/api/benches", { method: "POST", body: form });
+      const body = (await res.json().catch(() => ({}))) as { message?: string; status?: "published" | "pending" | "rejected"; resetAt?: number };
+      if (res.ok && body.status) {
+        setOutcome({ kind: body.status, detail: body.status === "published" ? null : (body.message ?? null) });
+      } else if (res.status === 429) {
+        const when = body.resetAt
+          ? new Date(body.resetAt).toLocaleString("en-GB", { weekday: "long", hour: "2-digit", minute: "2-digit" })
+          : null;
+        setOutcome({ kind: "limit", detail: when ? `You can add 20 benches a day. You can upload again after ${when}.` : null });
+      } else {
+        setError(body.message ?? "Something went wrong. Please try again.");
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (outcome) {
+    const result = OUTCOMES[outcome.kind];
+    return (
+      <div className="min-h-dvh">
+        <AppHeader title="Add a bench" />
+        <main className="mx-auto flex max-w-2xl flex-col px-4 py-16">
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia className={`size-14 rounded-full [&_svg]:size-7 ${result.tone}`}>{result.icon}</EmptyMedia>
+              <EmptyTitle>{result.title}</EmptyTitle>
+              <EmptyDescription>{outcome.detail ?? result.description}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <div className="flex gap-2">
+                <Button render={<Link to="/" />}>Back to the map</Button>
+                {outcome.kind !== "limit" && (
+                  <Button variant="outline" render={<Link to="/add" reloadDocument />}>
+                    Add another
+                  </Button>
+                )}
+              </div>
+            </EmptyContent>
+          </Empty>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-dvh pb-28">
+      <AppHeader title="Add a bench" />
+      <input ref={fileInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPick} />
+
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-5">
+        <section className="flex flex-col gap-2">
+          <h2 className="font-medium text-sm">1. Photo</h2>
+          {photoUrl ? (
+            <div className="relative">
+              <img src={photoUrl} alt="Your bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+              <Button size="sm" variant="outline" className="absolute end-3 bottom-3 shadow-md" disabled={busy} onClick={() => fileInput.current?.click()}>
+                <RefreshCwIcon />
+                Retake
+              </Button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              className="flex aspect-4/3 w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed bg-muted/40 text-muted-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <CameraIcon className="size-7" />
+              </span>
+              <span className="font-medium text-foreground">Take a photo of the bench</span>
+              <span className="text-sm">or choose one from your library</span>
+            </button>
+          )}
+          <Alert variant="info">
+            <InfoIcon />
+            <AlertDescription>Please avoid photographing people, and think twice before pinning a bench at your own home.</AlertDescription>
+          </Alert>
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <h2 className="font-medium text-sm">2. Location</h2>
+            {source && source !== "manual" && (
+              <Badge variant="success">
+                <MapPinIcon />
+                {LOCATION_SOURCE[source]}
+              </Badge>
+            )}
+          </div>
+          <div className="h-56 overflow-hidden rounded-xl border">
+            <PinPicker
+              pin={pin}
+              onPinChange={(next) => {
+                setPin(next);
+                setSource("manual");
+              }}
+            />
+          </div>
+          <p className="text-muted-foreground text-sm">
+            {locating
+              ? "Finding the location…"
+              : file && !pin
+                ? "We could not find the location. Tap the map to place the pin."
+                : "Tap the map or drag the pin to adjust."}
+          </p>
+        </section>
+
+        <section>
+          <Field>
+            <FieldLabel>3. Note (optional)</FieldLabel>
+            <Textarea
+              value={note}
+              maxLength={NOTE_LIMIT}
+              rows={3}
+              disabled={busy}
+              placeholder="What makes this bench worth a sit?"
+              onChange={(event) => setNote(event.target.value)}
+            />
+            <FieldDescription className="self-end tabular-nums">
+              {note.length}/{NOTE_LIMIT}
+            </FieldDescription>
+          </Field>
+        </section>
+
+        {error && (
+          <Alert variant="error">
+            <CircleAlertIcon />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+      </main>
+
+      <div className="fixed inset-x-0 bottom-0 border-t bg-background/90 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur">
+        <div className="mx-auto max-w-2xl">
+          <Button size="xl" className="w-full" disabled={!file || !pin || busy} loading={busy} onClick={submit}>
+            {busy ? "Checking your photo…" : "Add bench"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 ```
 
-- [ ] **Step 4: Write `src/routes/add/+page.svelte`**
+- [ ] **Step 4: Verify in the browser**
 
-```svelte
-<script lang="ts">
-	import { prepareImages, readGps } from '$lib/client/image';
-	import PinPicker from '$lib/components/PinPicker.svelte';
-
-	let file = $state<File | null>(null);
-	let previewUrl = $state<string | null>(null);
-	let position = $state<{ lat: number; lng: number } | null>(null);
-	let note = $state('');
-	let busy = $state(false);
-	let message = $state('');
-	let done = $state<'published' | 'pending' | 'rejected' | null>(null);
-
-	function browserPosition(): Promise<{ lat: number; lng: number } | null> {
-		return new Promise((resolve) => {
-			if (!navigator.geolocation) return resolve(null);
-			navigator.geolocation.getCurrentPosition(
-				(p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
-				() => resolve(null),
-				{ enableHighAccuracy: true, timeout: 10_000 }
-			);
-		});
-	}
-
-	async function onPick(event: Event) {
-		const picked = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
-		file = picked;
-		message = '';
-		done = null;
-		if (previewUrl) URL.revokeObjectURL(previewUrl);
-		previewUrl = picked ? URL.createObjectURL(picked) : null;
-		if (!picked) return;
-		const found = (await readGps(picked)) ?? (await browserPosition());
-		if (found) position = found;
-		else message = 'We could not find your location. Tap the map to place the pin.';
-	}
-
-	async function submit() {
-		if (!file || !position) return;
-		busy = true;
-		message = '';
-		try {
-			const { main, thumb } = await prepareImages(file);
-			const form = new FormData();
-			form.set('main', main, 'main.jpg');
-			form.set('thumb', thumb, 'thumb.jpg');
-			form.set('lat', String(position.lat));
-			form.set('lng', String(position.lng));
-			form.set('note', note);
-			const res = await fetch('/api/benches', { method: 'POST', body: form });
-			const body = (await res.json()) as { message?: string; status?: typeof done; resetAt?: number };
-			if (res.ok) {
-				done = body.status ?? null;
-				message = body.message ?? '';
-			} else if (res.status === 429 && body.resetAt) {
-				message = `${body.message} You can upload again after ${new Date(body.resetAt).toLocaleString()}.`;
-			} else {
-				message = body.message ?? 'Something went wrong. Please try again.';
-			}
-		} catch (err) {
-			message = err instanceof Error ? err.message : 'Something went wrong. Please try again.';
-		} finally {
-			busy = false;
-		}
-	}
-</script>
-
-<svelte:head><title>Add a bench</title></svelte:head>
-
-<section>
-	<h1>Add a bench</h1>
-	<p class="notice">
-		Please avoid photographing people, and think twice before pinning a bench at your own home.
-	</p>
-
-	{#if done}
-		<p class="result">{message}</p>
-		<p><a href="/">Back to the map</a> or <a href="/add" data-sveltekit-reload>add another</a>.</p>
-	{:else}
-		<label>
-			Photo
-			<input type="file" accept="image/*" capture="environment" onchange={onPick} disabled={busy} />
-		</label>
-		{#if previewUrl}<img class="preview" src={previewUrl} alt="Your bench" />{/if}
-
-		<p>Location: tap the map or drag the pin to adjust.</p>
-		<PinPicker bind:position />
-
-		<label>
-			Note (optional)
-			<textarea bind:value={note} maxlength="280" rows="2" disabled={busy}></textarea>
-		</label>
-
-		<button onclick={submit} disabled={busy || !file || !position}>
-			{busy ? 'Uploading…' : 'Add bench'}
-		</button>
-		{#if message}<p class="message">{message}</p>{/if}
-	{/if}
-</section>
-
-<style>
-	section { max-width: 40rem; margin: 0 auto; padding: 1rem; display: grid; gap: 0.75rem; }
-	label { display: grid; gap: 0.25rem; }
-	.preview { max-width: 100%; max-height: 30dvh; object-fit: contain; }
-	.notice { background: #eef6f1; padding: 0.5rem 0.75rem; border-radius: 4px; }
-	button { padding: 0.75rem; font-size: 1rem; }
-</style>
-```
-
-- [ ] **Step 5: Verify in the browser**
+Run: `npm run typecheck`
+Expected: no errors, and `grep -r "map-view\|BenchPhoto" app/routes/add.tsx app/routes/home.tsx` finds nothing.
 
 Run: `npm run dev` (with `FAKE_MODERATION=1` in `.dev.vars`), sign in, open `/add`.
 
 Check each of these:
 
-1. Pick a phone photo that has GPS data. Expected: the pin appears at the photo's location.
-2. Pick a photo with no GPS data and deny browser location. Expected: the "could not find your location" message, and the button stays disabled until you tap the map.
-3. Submit. Expected: "Your bench is on the map." and the bench appears on `/` with its photo.
+1. Pick a phone photo that has GPS data. Expected: the pin appears at the photo's location and the badge reads "From your photo".
+2. Pick a photo with no GPS data and deny browser location. Expected: "We could not find the location. Tap the map to place the pin.", and the button stays disabled until you tap the map.
+3. Submit. Expected: the "Your bench is on the map" panel, and the bench appears on `/` with its photo in the drawer.
 4. Download the stored photo from `/photos/<key>/main` and inspect it with an EXIF viewer. Expected: no metadata.
 5. Signed out, open `/add`. Expected: redirected to Google sign-in.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/client src/lib/components/PinPicker.svelte src/routes/add
+git add -A app/lib/image.ts app/components app/routes/add.tsx
 git commit -m "feat: add bench upload page with in-browser resize and pin picker"
 ```
 
@@ -3088,156 +3688,280 @@ git commit -m "feat: add bench upload page with in-browser resize and pin picker
 ### Task 11: My benches and account page
 
 **Files:**
-- Create: `src/routes/me/+page.server.ts`, `src/routes/me/+page.svelte`
+- Modify: `app/routes/me.tsx`
+- Delete: `app/mock/` (whole directory), `app/components/bench-photo.tsx`
 
 **Interfaces:**
-- Consumes: `listByUser`, `setDisplayName`, `removeBench`, `deleteAccount`, `SESSION_COOKIE`, guards.
-- Produces: page `/me` with form actions `?/rename`, `?/deleteBench`, `?/deleteAccount`.
+- Consumes: `listByUser`, `setDisplayName`, `removeBench`, `deleteAccount`, `sessionCookie`, `clear`, guards.
+- Produces: page `/me` with an action that takes the form field `intent` (`rename` with `displayName`, `deleteBench` with `benchId`, or `deleteAccount`).
 
-The logic is covered by the Task 3 and Task 8 tests; this task wires it to a page.
+The logic is covered by the Task 3 and Task 8 tests; this task wires it to the approved screen (`docs/mockups/sheet3.png`).
 
-- [ ] **Step 1: Write `src/routes/me/+page.server.ts`**
+- [ ] **Step 1: Replace `app/routes/me.tsx`**
 
-```ts
-import { fail, redirect } from '@sveltejs/kit';
-import { SESSION_COOKIE } from '$lib/server/auth/session';
-import { setDisplayName } from '$lib/server/auth/users';
-import { listByUser } from '$lib/server/benches';
-import { bindings } from '$lib/server/guard';
-import { deleteAccount, removeBench } from '$lib/server/lifecycle';
-import type { Actions, PageServerLoad } from './$types';
+```tsx
+import { CameraIcon, ImageOffIcon, Trash2Icon } from "lucide-react";
+import { data, Link, redirect, useFetcher, useSubmit } from "react-router";
+import { clear, sessionCookie } from "~/.server/auth/cookies";
+import { setDisplayName } from "~/.server/auth/users";
+import { listByUser } from "~/.server/benches";
+import { bindings, requireSameOrigin, requireSignedIn } from "~/.server/guard";
+import { deleteAccount, removeBench } from "~/.server/lifecycle";
+import { AppHeader } from "~/components/app-header";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "~/components/ui/alert-dialog";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Card, CardDescription, CardFooter, CardHeader, CardPanel, CardTitle } from "~/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import type { Route } from "./+types/me";
 
-export const load: PageServerLoad = async (event) => {
-	const user = event.locals.user;
-	if (!user) throw redirect(302, '/auth/google');
-	const benches = await listByUser(bindings(event).DB, user.id);
-	return {
-		displayName: user.displayName,
-		banned: user.banned,
-		welcome: event.url.searchParams.has('welcome'),
-		benches: benches.map((b) => ({
-			id: b.id,
-			note: b.note,
-			status: b.status,
-			moderationReason: b.moderationReason,
-			photoKey: b.status === 'rejected' ? null : b.photoKey,
-			added: new Date(b.createdAt).toISOString().slice(0, 10)
-		}))
-	};
+export function meta() {
+  return [{ title: "My benches · GeoBenching" }];
+}
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const user = requireSignedIn(context);
+  const benches = await listByUser(bindings().DB, user.id);
+  return {
+    displayName: user.displayName,
+    banned: user.banned,
+    welcome: new URL(request.url).searchParams.has("welcome"),
+    benches: benches.map((b) => ({
+      id: b.id,
+      note: b.note,
+      status: b.status,
+      reason: b.moderationReason,
+      photoKey: b.status === "rejected" ? null : b.photoKey,
+      added: new Date(b.createdAt).toISOString().slice(0, 10),
+    })),
+  };
+}
+
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const user = requireSignedIn(context);
+  const env = bindings();
+  const form = await request.formData();
+
+  switch (form.get("intent")) {
+    case "rename": {
+      const name = form.get("displayName");
+      const result = await setDisplayName(env.DB, user.id, typeof name === "string" ? name : "");
+      return result.ok ? { saved: true } : data({ error: result.error }, { status: 400 });
+    }
+    case "deleteBench": {
+      const id = form.get("benchId");
+      if (typeof id !== "string" || !(await removeBench(env.DB, env.PHOTOS, id, user))) {
+        return data({ error: "Bench not found." }, { status: 404 });
+      }
+      return { deleted: true };
+    }
+    case "deleteAccount":
+      await deleteAccount(env.DB, env.PHOTOS, user.id);
+      return redirect("/", { headers: { "Set-Cookie": await clear(sessionCookie) } });
+    default:
+      return data({ error: "That action could not be carried out." }, { status: 400 });
+  }
+}
+
+type Bench = Route.ComponentProps["loaderData"]["benches"][number];
+
+const STATUS: Record<Bench["status"], { label: string; variant: "success" | "warning" | "error" }> = {
+  published: { label: "On the map", variant: "success" },
+  pending: { label: "Waiting for review", variant: "warning" },
+  rejected: { label: "Not accepted", variant: "error" },
 };
 
-export const actions: Actions = {
-	rename: async (event) => {
-		const user = event.locals.user;
-		if (!user) throw redirect(302, '/auth/google');
-		const name = (await event.request.formData()).get('displayName');
-		const result = await setDisplayName(bindings(event).DB, user.id, typeof name === 'string' ? name : '');
-		if (!result.ok) return fail(400, { error: result.error });
-		return { saved: true };
-	},
-	deleteBench: async (event) => {
-		const user = event.locals.user;
-		if (!user) throw redirect(302, '/auth/google');
-		const id = (await event.request.formData()).get('benchId');
-		if (typeof id !== 'string') return fail(400, { error: 'Bench missing.' });
-		const env = bindings(event);
-		if (!(await removeBench(env.DB, env.PHOTOS, id, user))) return fail(404, { error: 'Bench not found.' });
-		return { deleted: true };
-	},
-	deleteAccount: async (event) => {
-		const user = event.locals.user;
-		if (!user) throw redirect(302, '/auth/google');
-		const env = bindings(event);
-		await deleteAccount(env.DB, env.PHOTOS, user.id);
-		event.cookies.delete(SESSION_COOKIE, { path: '/' });
-		throw redirect(303, '/');
-	}
-};
+function ConfirmDelete({ trigger, title, description, action, onConfirm }: { trigger: React.ReactElement; title: string; description: string; action: string; onConfirm: () => void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={trigger} />
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="destructive" />} onClick={onConfirm}>
+            {action}
+          </AlertDialogClose>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+
+function BenchRow({ bench }: { bench: Bench }) {
+  const fetcher = useFetcher();
+  const status = STATUS[bench.status];
+  return (
+    <li className="flex gap-3 py-4">
+      {bench.photoKey ? (
+        <img src={`/photos/${bench.photoKey}/thumb`} alt="" className="size-20 shrink-0 rounded-xl bg-muted object-cover" />
+      ) : (
+        <div className="flex size-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted text-muted-foreground text-xs">
+          <ImageOffIcon className="size-5" />
+          Removed
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          <span className="text-muted-foreground text-xs">{bench.added}</span>
+        </div>
+        <p className="truncate font-medium text-sm">{bench.note ?? "No note"}</p>
+        {bench.reason && <p className="text-muted-foreground text-sm">{bench.reason}</p>}
+      </div>
+      <ConfirmDelete
+        trigger={
+          <Button aria-label="Delete bench" size="icon" variant="ghost" disabled={fetcher.state !== "idle"}>
+            <Trash2Icon />
+          </Button>
+        }
+        title="Delete this bench?"
+        description="The bench and its photo will be removed from the map. This cannot be undone."
+        action="Delete bench"
+        onConfirm={() => fetcher.submit({ intent: "deleteBench", benchId: bench.id }, { method: "post" })}
+      />
+    </li>
+  );
+}
+
+export default function Me({ loaderData }: Route.ComponentProps) {
+  const { displayName, banned, welcome, benches } = loaderData;
+  const rename = useFetcher();
+  const submit = useSubmit();
+  const renamed = rename.data as { saved?: boolean; error?: string } | undefined;
+  const renameNote = renamed?.error ?? (renamed?.saved ? "Saved." : null);
+
+  return (
+    <div className="min-h-dvh">
+      <AppHeader title="My benches" />
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-5">
+        {welcome && (
+          <Alert variant="info">
+            <AlertDescription>
+              Welcome to GeoBenching. Your display name is shown publicly next to your benches. Change it below if you would like.
+            </AlertDescription>
+          </Alert>
+        )}
+        {banned && (
+          <Alert variant="error">
+            <AlertDescription>This account has been suspended. You can still delete it below.</AlertDescription>
+          </Alert>
+        )}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Display name</CardTitle>
+            <CardDescription>Shown publicly next to the benches you add.</CardDescription>
+          </CardHeader>
+          <CardPanel>
+            <rename.Form method="post" className="flex items-end gap-2">
+              <input type="hidden" name="intent" value="rename" />
+              <Field className="flex-1">
+                <FieldLabel className="sr-only">Display name</FieldLabel>
+                <Input name="displayName" defaultValue={displayName} maxLength={40} required />
+                {renameNote && <FieldDescription>{renameNote}</FieldDescription>}
+              </Field>
+              <Button type="submit" variant="outline" disabled={rename.state !== "idle"} className={renameNote ? "mb-7" : undefined}>
+                Save
+              </Button>
+            </rename.Form>
+          </CardPanel>
+        </Card>
+
+        <section>
+          <div className="flex items-center justify-between">
+            <h2 className="font-heading font-semibold text-lg">
+              Benches <span className="font-normal text-muted-foreground">{benches.length}</span>
+            </h2>
+            <Button size="sm" render={<Link to="/add" />}>
+              <CameraIcon />
+              Add a bench
+            </Button>
+          </div>
+          {benches.length === 0 ? (
+            <Empty className="py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <CameraIcon />
+                </EmptyMedia>
+                <EmptyTitle>No benches yet</EmptyTitle>
+                <EmptyDescription>Find a good one and add it to the map.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button render={<Link to="/add" />}>Add your first bench</Button>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <ul className="divide-y">
+              {benches.map((bench) => (
+                <BenchRow key={bench.id} bench={bench} />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Delete account</CardTitle>
+            <CardDescription>Removes your account, all your benches and all your photos.</CardDescription>
+          </CardHeader>
+          <CardFooter>
+            <ConfirmDelete
+              trigger={<Button variant="destructive-outline">Delete my account</Button>}
+              title="Delete your account?"
+              description="Your account, all your benches and all your photos will be deleted. This cannot be undone."
+              action="Delete account"
+              onConfirm={() => submit({ intent: "deleteAccount" }, { method: "post" })}
+            />
+          </CardFooter>
+        </Card>
+      </main>
+    </div>
+  );
+}
 ```
 
 Suspended users can still reach this page so that they can delete their account.
 
-- [ ] **Step 2: Write `src/routes/me/+page.svelte`**
+- [ ] **Step 2: Remove the last of the mockup scaffolding**
 
-```svelte
-<script lang="ts">
-	let { data, form } = $props();
-	const labels = { published: 'On the map', pending: 'Waiting for review', rejected: 'Not accepted' } as const;
+Delete the `app/mock/` directory and `app/components/bench-photo.tsx`.
 
-	function confirmSubmit(text: string) {
-		return (event: SubmitEvent) => {
-			if (!window.confirm(text)) event.preventDefault();
-		};
-	}
-</script>
+Run: `grep -rn "mock/\|bench-photo\|map-view" app`
+Expected: no matches.
 
-<svelte:head><title>My benches</title></svelte:head>
-
-<section>
-	{#if data.welcome}
-		<p class="notice">Welcome to GeoBenching. Your display name is shown publicly next to your benches. Change it below if you would like.</p>
-	{/if}
-	{#if data.banned}<p class="notice">This account has been suspended.</p>{/if}
-	{#if form?.error}<p class="error">{form.error}</p>{/if}
-
-	<h1>Display name</h1>
-	<form method="POST" action="?/rename">
-		<input name="displayName" value={data.displayName} minlength="1" maxlength="40" required />
-		<button>Save</button>
-		{#if form?.saved}<span>Saved.</span>{/if}
-	</form>
-
-	<h1>My benches</h1>
-	{#if data.benches.length === 0}<p>You have not added any benches yet. <a href="/add">Add one.</a></p>{/if}
-	{#each data.benches as bench (bench.id)}
-		<article>
-			{#if bench.photoKey}
-				<img src="/photos/{bench.photoKey}/thumb" alt="Bench" width="120" />
-			{:else}
-				<div class="missing">Photo removed</div>
-			{/if}
-			<div>
-				<p><strong>{labels[bench.status]}</strong>, added {bench.added}</p>
-				{#if bench.moderationReason}<p>{bench.moderationReason}</p>{/if}
-				{#if bench.note}<p>{bench.note}</p>{/if}
-				<form method="POST" action="?/deleteBench" onsubmit={confirmSubmit('Delete this bench and its photo?')}>
-					<input type="hidden" name="benchId" value={bench.id} />
-					<button>Delete</button>
-				</form>
-			</div>
-		</article>
-	{/each}
-
-	<h1>Delete account</h1>
-	<form method="POST" action="?/deleteAccount" onsubmit={confirmSubmit('Delete your account, all your benches and all your photos? This cannot be undone.')}>
-		<button class="danger">Delete my account</button>
-	</form>
-</section>
-
-<style>
-	section { max-width: 40rem; margin: 0 auto; padding: 1rem; }
-	article { display: flex; gap: 1rem; padding: 0.75rem 0; border-bottom: 1px solid #ddd; }
-	article p { margin: 0 0 0.25rem; }
-	.missing { width: 120px; height: 90px; display: grid; place-items: center; background: #eee; font-size: 0.8rem; }
-	.notice { background: #eef6f1; padding: 0.5rem 0.75rem; border-radius: 4px; }
-	.error { color: #b00020; }
-	.danger { color: #b00020; }
-</style>
-```
+Run: `npm test && npm run typecheck && npm run build`
+Expected: all tests pass, no type errors, and the build succeeds.
 
 - [ ] **Step 3: Verify in the browser**
 
 Run: `npm run dev`, sign in, open `/me`.
 
-1. Change the display name. Expected: "Saved." and the nav shows the new name after reload.
-2. Submit an empty name by removing `required` in devtools. Expected: the validation error message.
+1. Change the display name. Expected: "Saved." and the header avatar shows the new initial without a reload.
+2. Submit an empty name by removing `required` in devtools. Expected: the validation error message under the field.
 3. Delete a bench. Expected: it leaves the list and the map, and `/photos/<key>/thumb` returns 404.
-4. Delete the account. Expected: redirected to `/`, signed out, and signing in again creates a fresh account that lands on `/me?welcome=1`.
+4. Delete the account. Expected: redirected to `/`, signed out, and signing in again creates a fresh account that lands on `/me?welcome=1` with the welcome notice.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/routes/me
+git add -A
 git commit -m "feat: add account page for display name, own benches and account deletion"
 ```
 
@@ -3246,8 +3970,7 @@ git commit -m "feat: add account page for display name, own benches and account 
 ### Task 12: Deploy and end-to-end check
 
 **Files:**
-- Modify: `wrangler.jsonc` (real `database_id`)
-- Create: `README.md`
+- Modify: `wrangler.jsonc` (real `database_id`), `README.md` (replace the scaffold's template text)
 
 **Interfaces:**
 - Consumes: everything above.
@@ -3302,9 +4025,10 @@ On both iOS Safari and Android Chrome if available:
 3. The bench appears on the public map in a signed-out browser.
 4. A photo of something that is not a bench is held for review and appears in `/admin`; approving it publishes it.
 5. Reporting a bench from two different accounts removes it from the map and puts it in `/admin`.
-6. `npx wrangler tail` shows no "exceeded CPU" errors during an upload. If it does, tell the user: the options are the Workers Paid plan or sending the thumbnail to moderation instead of the main image.
+6. The browser console on the live site shows no Content Security Policy errors on `/`, `/add`, `/me` and `/admin`.
+7. `npx wrangler tail` shows no "exceeded CPU" errors during an upload or a page load. If it does, tell the user: the options are the Workers Paid plan or, for uploads, sending the thumbnail to moderation instead of the main image.
 
-- [ ] **Step 7: Write `README.md`**
+- [ ] **Step 7: Replace `README.md`**
 
 ```markdown
 # GeoBenching
@@ -3312,7 +4036,8 @@ On both iOS Safari and Android Chrome if available:
 A map of benches, built from geolocated phone photos.
 
 - Design: `docs/superpowers/specs/2026-11-19-geobenching-design.md`
-- Stack: SvelteKit on Cloudflare Workers, D1, R2, Workers AI, MapLibre with OpenFreeMap tiles
+- Screen designs: `docs/mockups/`
+- Stack: React Router on Cloudflare Workers, coss ui, D1, R2, Workers AI, MapLibre with OpenFreeMap tiles
 
 ## Local development
 

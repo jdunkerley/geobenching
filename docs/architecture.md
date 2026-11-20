@@ -1,0 +1,234 @@
+# GeoBenching: architecture
+
+Last updated: 2026-11-20, after the first deploy and the council review of pull request 1.
+
+This describes the system as built. The original design is in `superpowers/specs/2026-11-19-geobenching-design.md`; the reasons behind the choices are in `decision-log.md`.
+
+## What it is
+
+A mobile-first web app. A signed-in user photographs a bench, confirms where it is, and uploads it. An automated check decides whether the photo is published, held for an admin, or rejected. Anyone can browse published benches on a map without signing in.
+
+## Shape of the system
+
+```mermaid
+flowchart LR
+  B[Browser<br/>React, MapLibre] -->|pages, API, photos| W[Cloudflare Worker<br/>React Router app]
+  B -->|map tiles, fonts| T[OpenFreeMap]
+  B -->|sign-in redirect| G[Google OAuth]
+  W -->|token exchange| G
+  W --> D[(D1<br/>SQLite)]
+  W --> R[(R2<br/>private bucket)]
+  W --> A[Workers AI<br/>vision model]
+```
+
+Everything server-side is one Cloudflare Worker. It server-renders the pages, runs the loaders and actions, serves the API, and streams photos out of R2. There is no separate backend and no public bucket.
+
+| Part | Technology | Notes |
+|---|---|---|
+| App framework | React Router 8, framework mode, React 19 | Built with `@cloudflare/vite-plugin`; entry is `workers/app.ts` |
+| UI | coss ui components (copied into `app/components/ui/`), Tailwind v4 | The screens began as approved mockups; see `mockups/` |
+| Map | MapLibre GL JS 6, OpenFreeMap `positron` style | Loaded only in the browser, through `app/lib/maplibre.ts` |
+| Database | Cloudflare D1 | Binding `DB`; schema in `migrations/` |
+| Photo storage | Cloudflare R2 | Binding `PHOTOS`; private; two objects per bench |
+| Moderation | Workers AI vision model | Binding `AI`; behind the `Moderator` interface |
+| Sign-in | Google OAuth through the `arctic` library | Scopes `openid profile`; secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| Tests | Vitest inside the Workers runtime | `@cloudflare/vitest-plugin`, real local D1 and R2 |
+
+The free Workers plan allows about 10ms of CPU per request. That is why images are resized in the browser and the server only checks their structure. Calls to D1, R2 and Workers AI are waiting time, not CPU time.
+
+## Code layout
+
+```
+workers/app.ts              Worker entry: hands every request to React Router
+app/root.tsx                Root middleware (session to user, nonce, headers), root loader, HTML shell
+app/entry.server.tsx        Server render; sets the Content Security Policy in production builds
+app/routes.ts               Route table
+app/routes/                 Pages and resource routes (thin: authenticate, parse, delegate)
+app/.server/                All business logic; never bundled for the browser
+app/lib/                    Browser-side helpers and small shared pure functions
+app/components/             bench-map, pin-picker, app-header, and ui/ (coss)
+migrations/                 D1 schema
+test/                       One test file per server module
+scripts/moderation-trial.mjs  Manual trial of the vision model
+```
+
+### Server modules (`app/.server/`)
+
+Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Moderator`) as arguments, so the tests call it directly with the real local bindings.
+
+| Module | Responsibility |
+|---|---|
+| `types.ts` | `User`, `Bench`, `Verdict`, `Moderator` and related types |
+| `auth/session.ts` | Create, validate and invalidate sessions; only a SHA-256 hash of the token is stored |
+| `auth/users.ts` | Create or find the user for a Google account; set the display name |
+| `auth/google.ts` | Google OAuth client; check that sign-in is configured |
+| `auth/cookies.ts` | The session cookie and the two short-lived OAuth cookies |
+| `context.ts` | Request-scoped values: the current user and the CSP nonce |
+| `guard.ts` | `bindings`, `currentUser`, `requireUser`, `requireAdmin`, `requireSignedIn`, `requireSameOrigin` |
+| `input.ts` | Pure parsing: numbers, bounding boxes, the same-origin comparison, the capped body reader |
+| `jpeg.ts` | JPEG sanitiser: validates structure, keeps only an allowlist of segments, drops all metadata |
+| `photos.ts` | Put, get and delete objects in R2 |
+| `benches.ts` | All bench SQL, including the bounding-box query |
+| `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
+| `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
+| `moderation/` | `decide` (verdict to status), `combineVerdicts`, `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
+| `upload.ts` | `createBench`: the whole upload pipeline |
+| `access.ts` | Who may see a photo, and serving it with the right cache headers |
+| `reports.ts` | Reporting a bench; the admin queue query |
+| `lifecycle.ts` | Remove, approve, reject, ban, delete account |
+
+Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `cloudflare:workers`. Everything else is framework-free.
+
+### Routes
+
+| Route | Access | What it does |
+|---|---|---|
+| `/` | public | Full-screen map of published benches; drawer with photo, note, who and when; report form for signed-in users |
+| `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
+| `/me` | signed in (suspended users too) | Display name, own benches with status, delete bench, delete account |
+| `/admin` | admin | Review queue: approve, reject, ban |
+| `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
+| `/auth/logout` | POST | Ends the session |
+| `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000 |
+| `POST /api/benches` | signed in, not suspended | Multipart upload |
+| `POST /api/benches/:id/report` | signed in, not suspended | Report with a reason |
+| `GET /photos/:key/:size` | by status | Streams `main` or `thumb` from R2 |
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o{ sessions : has
+  users ||--o{ benches : adds
+  users ||--o{ reports : files
+  benches ||--o{ reports : receives
+  users { text id PK
+          text google_sub UK
+          text display_name
+          text role
+          int banned }
+  sessions { text id_hash PK
+             text user_id FK
+             int expires_at }
+  benches { text id PK
+            text user_id FK
+            real lat
+            real lng
+            text note
+            text photo_key UK
+            text status
+            text moderation_reason
+            text queue_token
+            int created_at }
+  reports { text id PK
+            text bench_id FK
+            text user_id FK
+            text reason }
+  uploads { text id PK
+            text subject_key
+            int created_at }
+  banned_subjects { text subject_key PK
+                    int created_at }
+```
+
+- Deleting a user removes their sessions, benches and reports (`ON DELETE CASCADE`).
+- `uploads` and `banned_subjects` deliberately have no link to `users`. They are keyed by a one-way hash of the Google account id so that the upload limit survives deleting a bench or an account, and a ban survives deleting the account. Upload rows are pruned after 24 hours.
+- No email address or profile picture is stored.
+- R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg`. The key is random and unrelated to the bench id.
+- Bench status is `pending`, `published` or `rejected`.
+
+## Main flows
+
+### Sign-in
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as Worker
+  participant G as Google
+  B->>W: GET /auth/google
+  W-->>B: redirect to Google, set state and PKCE cookies (10 min)
+  B->>G: consent
+  G-->>B: redirect to /auth/google/callback?code&state
+  B->>W: callback
+  W->>G: exchange code (PKCE)
+  W->>W: find or create user, create session
+  W-->>B: set session cookie (30 days), redirect
+```
+
+On every request the root middleware reads the session cookie, looks up the hashed token in D1, and puts the user (or null) in request context. Role and suspension are therefore re-read on each request.
+
+### Upload
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as Worker
+  participant R as R2
+  participant D as D1
+  participant A as Workers AI
+  B->>B: read EXIF GPS or device location, user confirms pin
+  B->>B: canvas resize to main (1600px) and thumb (400px), which drops metadata
+  B->>W: POST /api/benches (main, thumb, lat, lng, note)
+  W->>W: same-origin, signed in, sizes, coordinates, note length
+  W->>W: sanitise both JPEGs
+  W->>D: reserve an upload slot (atomic)
+  W->>R: store both objects
+  W->>D: insert bench as pending, if the owner is not suspended
+  W->>A: moderate main and thumb
+  W->>D: set status from the stricter verdict, unless someone decided meanwhile
+  W-->>B: published, pending or rejected
+```
+
+| Verdict | Result |
+|---|---|
+| unsafe (either image) | `rejected`; photos deleted |
+| not a bench, or people or number plates visible | stays `pending`; goes to the admin queue |
+| a check errors or times out, and neither image came back unsafe | stays `pending` |
+| otherwise | `published` |
+
+The bench is inserted as `pending` and only an explicit clean verdict publishes it, so any failure leaves it unpublished.
+
+The check can take up to a minute, and the bench is already in the admin queue during that time. Its result is only written if the bench is still undecided: a rejection, ban or deletion made meanwhile stands. The one exception is an unsafe verdict, which always rejects. A failed upload (storage error, suspended owner) gives its slot back.
+
+### Browsing
+
+The map asks `/api/benches` for a box somewhat larger than the screen, rounded so nearby views share a URL, and does not ask again while the view stays inside that box. Markers cluster in the browser. A newer request cancels an older one.
+
+### Moderation after publishing
+
+- A signed-in user can report a published bench once. Two reports return it to `pending`.
+- A report from an admin returns it to `pending` at once. This is the admin take-down route.
+- In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
+- Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
+
+## Security and privacy
+
+| Concern | How it is handled |
+|---|---|
+| Sessions | Random 32-byte token in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie; only its hash is stored; 30 days |
+| Cross-site requests | Every action first checks that the `Origin` header matches the site |
+| Authorisation | Every loader and action calls a guard; `/me` acts only on the signed-in user's own data; the ban target is derived from the bench, not from the form |
+| Photo metadata | Removed twice: canvas re-encoding in the browser, then the server sanitiser, which keeps only an allowlist of JPEG segments and rejects anything unknown |
+| Photo access | `/photos` looks the bench up by key. Published: public, cached for a year. Pending: owner or admin only, never cached. Rejected or unknown: 404 |
+| Public data | Photo, location (rounded to about 1 metre), note, display name, month and year. Never user ids or exact times |
+| Content Security Policy | Scripts limited to the site plus a per-request nonce; images and connections limited to the site and the tile host. Applied in production builds |
+| Abuse | 20 uploads a day per person, reserved atomically so parallel requests cannot exceed it; the request body is capped at 2 MB as it is read, with or without a `Content-Length`; suspended users cannot upload or report; the fake moderator cannot be enabled in a production build |
+| Failure order | Destructive operations change the database first and storage second, so a failure can leave an unreachable R2 object but never a live record pointing at a deleted photo |
+
+## Testing
+
+- `npm test` runs 142 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
+- Route modules have no automated tests of their own; they only parse input and call the tested server modules.
+
+## Known limits
+
+- **Moderation is slow and only lightly tried.** On the live model a photo with a face and a non-bench photo were both judged correctly, but full-size photos took 40 to 65 seconds. The limit is 60 seconds, so some clean uploads will time out and be held for review. No real bench has yet been published end to end.
+- **Sign-in has had one real round trip**, by the owner, on the deployed site.
+- **CPU time on the free plan is unmeasured.** An upload parses a multipart body, sanitises two images and base64-encodes them.
+- **The automatic deploy has not run yet.** The site was deployed by hand; the first push to `main` is the deploy job's first run.
+- A published photo stays in the browser cache of anyone who has already seen it, for up to a year, after it is taken down.
+- A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
+- Notes and display names are not moderated automatically.
+- Local `npm run dev` needs `npx wrangler login`, because the Workers AI binding only exists remotely.
