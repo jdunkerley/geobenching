@@ -4,7 +4,7 @@ import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench } from '../app/.server/benches';
 import { deleteAccount, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
-import { checkUploadLimit, releaseUpload, reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { releaseUpload, reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyFor, subjectKeyOfUser } from '../app/.server/subject';
 import type { User } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
@@ -41,11 +41,10 @@ describe('upload limit', () => {
 		const user = await makeUser();
 		const start = 1_000_000_000;
 		for (let i = 0; i < UPLOADS_PER_DAY; i++) {
-			expect(await checkUploadLimit(env.DB, user.id, start + i)).toEqual({ ok: true });
-			await reserveUpload(env.DB, user.id, start + i);
+			expect((await reserveUpload(env.DB, user.id, start + i)).ok).toBe(true);
 		}
-		expect(await checkUploadLimit(env.DB, user.id, start + 100)).toEqual({ ok: false, resetAt: start + DAY });
-		expect(await checkUploadLimit(env.DB, user.id, start + DAY)).toEqual({ ok: true });
+		expect(await reserveUpload(env.DB, user.id, start + 100)).toEqual({ ok: false, reason: 'limit', resetAt: start + DAY });
+		expect((await reserveUpload(env.DB, user.id, start + DAY)).ok).toBe(true);
 	});
 
 	it('prunes rows older than 24 hours when reserving', async () => {
@@ -63,7 +62,7 @@ describe('upload limit', () => {
 		const benches = [];
 		for (let i = 0; i < UPLOADS_PER_DAY; i++) benches.push(await upload(user));
 		expect(await removeBench(env.DB, env.PHOTOS, benches[0].id, user)).toBe(true);
-		expect((await checkUploadLimit(env.DB, user.id, Date.now())).ok).toBe(false);
+		expect(await reserveUpload(env.DB, user.id, Date.now())).toMatchObject({ ok: false, reason: 'limit' });
 	});
 
 	it('still counts earlier uploads after the account is deleted and signs in again', async () => {
@@ -76,7 +75,7 @@ describe('upload limit', () => {
 		const again = await upsertGoogleUser(env.DB, sub, 'Ada');
 		expect(again.created).toBe(true);
 		expect(again.user.id).not.toBe(user.id);
-		expect(await checkUploadLimit(env.DB, again.user.id, now)).toEqual({ ok: false, resetAt: now - 1000 + DAY });
+		expect(await reserveUpload(env.DB, again.user.id, now)).toEqual({ ok: false, reason: 'limit', resetAt: now - 1000 + DAY });
 	});
 
 	it('does not count another user’s uploads', async () => {
@@ -84,7 +83,7 @@ describe('upload limit', () => {
 		const other = await makeUser();
 		const now = Date.now();
 		for (let i = 0; i < UPLOADS_PER_DAY; i++) await reserveUpload(env.DB, busy.id, now + i);
-		expect(await checkUploadLimit(env.DB, other.id, now + 100)).toEqual({ ok: true });
+		expect((await reserveUpload(env.DB, other.id, now + 100)).ok).toBe(true);
 	});
 
 	it('prunes expired rows of other subjects too, so no hash outlives the window', async () => {
@@ -104,7 +103,8 @@ describe('upload limit', () => {
 		const user = await makeUser();
 		const now = Date.now();
 		for (let i = 0; i < UPLOADS_PER_DAY; i++) expect((await reserveUpload(env.DB, user.id, now + i)).ok).toBe(true);
-		expect(await reserveUpload(env.DB, user.id, now + 100)).toEqual({ ok: false, resetAt: now + DAY });
+		expect(await reserveUpload(env.DB, user.id, now + 100)).toEqual({ ok: false, reason: 'limit', resetAt: now + DAY });
+		expect(await reserveUpload(env.DB, 'no-such-user', now)).toEqual({ ok: false, reason: 'no_owner' });
 	});
 
 	it('gives a slot back when it is released', async () => {

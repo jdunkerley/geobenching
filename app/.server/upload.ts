@@ -32,6 +32,7 @@ export type UploadResult =
 	| { kind: 'created'; benchId: string; status: BenchStatus; message: string }
 	| { kind: 'error'; httpStatus: 400 | 403 | 429 | 500; message: string; resetAt?: number };
 
+const NO_ACCOUNT: UploadResult = { kind: 'error', httpStatus: 403, message: 'Your account cannot add benches.' };
 const NOT_SAVED: UploadResult = { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
 
 const roundCoordinate = (degrees: number) => Math.round(degrees * 100_000) / 100_000;
@@ -69,6 +70,8 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 		return NOT_SAVED;
 	}
 	if (!slot.ok) {
+		// The account was deleted after this request was authenticated: stop before storing anything.
+		if (slot.reason === 'no_owner') return NO_ACCOUNT;
 		return { kind: 'error', httpStatus: 429, message: 'You have reached the daily upload limit.', resetAt: slot.resetAt };
 	}
 	const slotId = slot.id;
@@ -96,7 +99,7 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 
 	try {
 		const inserted = await insertBench(deps.db, { id: benchId, userId: user.id, lat, lng, note, photoKey, now });
-		if (!inserted) return abandon({ kind: 'error', httpStatus: 403, message: 'Your account cannot add benches.' });
+		if (!inserted) return abandon(NO_ACCOUNT);
 	} catch (error) {
 		console.error('Could not insert bench', error);
 		return abandon(NOT_SAVED);

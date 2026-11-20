@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSession, validateSession } from '../app/.server/auth/session';
 import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench, listByUser } from '../app/.server/benches';
-import { approveBench, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
+import { approveBench, banBenchOwner, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { reportBench } from '../app/.server/reports';
@@ -220,5 +220,50 @@ describe('lifecycle', () => {
 		await approveBench(env.DB, bench.id);
 		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(bench.id).first<{ n: number }>();
 		expect(left!.n).toBe(1);
+	});
+
+	it('says so when there was nobody to ban, and never bans an admin', async () => {
+		const owner = await makeUser();
+		const bench = await upload(owner);
+		expect(await banBenchOwner(env.DB, env.PHOTOS, bench.id)).toBe('banned');
+		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(owner.id).first<{ banned: number }>();
+		expect(row!.banned).toBe(1);
+
+		expect(await banBenchOwner(env.DB, env.PHOTOS, 'no-such-bench')).toBe('not_found');
+		expect(await banUser(env.DB, env.PHOTOS, 'no-such-user')).toBe('not_found');
+
+		const admin = await makeUser({ role: 'admin' });
+		const adminBench = await upload(admin);
+		expect(await banBenchOwner(env.DB, env.PHOTOS, adminBench.id)).toBe('is_admin');
+		expect((await getBench(env.DB, adminBench.id))!.status).toBe('published');
+	});
+
+	it('reports not_found when the owner deleted the account before the ban', async () => {
+		const owner = await makeUser();
+		const bench = await upload(owner);
+		await deleteAccount(env.DB, env.PHOTOS, owner.id);
+		expect(await banBenchOwner(env.DB, env.PHOTOS, bench.id)).toBe('not_found');
+	});
+
+	it('deletes the photos of a bench that was added while the account was being deleted', async () => {
+		const owner = await makeUser();
+		let lateKey = '';
+		// A bench lands after deleteAccount has started but before its transaction runs.
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						lateKey = (await upload(owner)).photoKey;
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		await deleteAccount(db, env.PHOTOS, owner.id);
+		expect(lateKey).not.toBe('');
+		expect(await getPhoto(env.PHOTOS, lateKey, 'main')).toBeNull();
+		expect(await getPhoto(env.PHOTOS, lateKey, 'thumb')).toBeNull();
 	});
 });

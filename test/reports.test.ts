@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { getBench, insertBench, setBenchStatus } from '../app/.server/benches';
+import { approveBench } from '../app/.server/lifecycle';
 import { listQueue, reportBench } from '../app/.server/reports';
 import { makeUser } from './helpers';
 
@@ -58,5 +59,39 @@ describe('reportBench', () => {
 		expect(item.ownerId).toBe(owner.id);
 		expect(item.ownerName).toBe('Owner');
 		expect(item.reportReasons.sort()).toEqual(['Reason A', 'Reason B']);
+	});
+
+	it('does not take a bench down again on a count that an approval has cleared', async () => {
+		const { id } = await published();
+		// Two reports reach the threshold and take the bench down; an admin approves it, which clears them.
+		await reportBench(env.DB, id, await makeUser(), 'a');
+		await reportBench(env.DB, id, await makeUser(), 'b');
+		expect((await getBench(env.DB, id))!.status).toBe('pending');
+		await approveBench(env.DB, id);
+		// One fresh report is below the threshold again, so the bench stays up.
+		expect(await reportBench(env.DB, id, await makeUser(), 'c')).toBe('reported');
+		expect((await getBench(env.DB, id))!.status).toBe('published');
+	});
+
+	it('stores no report for a bench that stopped being published mid-request', async () => {
+		const { id } = await published();
+		const reporter = await makeUser();
+		// The bench is taken down after reportBench has read it but before its transaction runs.
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						await setBenchStatus(env.DB, id, 'rejected', 'r');
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		expect(await reportBench(db, id, reporter, 'late')).toBe('not_found');
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(id).first<{ n: number }>();
+		expect(left!.n).toBe(0);
+		expect((await getBench(env.DB, id))!.status).toBe('rejected');
 	});
 });

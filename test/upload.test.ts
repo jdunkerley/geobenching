@@ -371,4 +371,15 @@ describe('createBench', () => {
 		expect(puts.length).toBe(0);
 		expect(moderator.calls).toBe(0);
 	});
+
+	it('refuses an account deleted after sign-in before storing any photo', async () => {
+		const user = await makeUser();
+		await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+		const { bucket, puts } = recordingBucket();
+		const moderator = new FakeModerator(CLEAN);
+		const result = await createBench({ db: env.DB, bucket, moderator }, user, input());
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 403 });
+		expect(puts.length).toBe(0);
+		expect(moderator.calls).toBe(0);
+	});
 });

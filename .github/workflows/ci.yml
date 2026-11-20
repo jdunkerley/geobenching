@@ -52,8 +52,15 @@ jobs:
       # deployed. Only the commit that is still the tip of main may migrate and deploy.
       - name: Check this commit is still the tip of main
         id: tip
+        shell: bash
         run: |
+          set -euo pipefail
           tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          # A failed or empty lookup must fail the job, not look like "main has moved on".
+          if [ -z "$tip" ]; then
+            echo "::error::Could not read the tip of main."
+            exit 1
+          fi
           if [ "$tip" = "$GITHUB_SHA" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else

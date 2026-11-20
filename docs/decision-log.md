@@ -1,6 +1,6 @@
 # GeoBenching: decision log
 
-Last updated: 2026-11-19, at the end of the v1 build on branch `build-v1`.
+Last updated: 2026-11-20, after the first deploy and two rounds of council review on pull request 1.
 
 Decisions are in the order they were made. Sections 1 and 2 are decisions you made or approved. Sections 3 and 4 are decisions made on your behalf while the build ran unattended; each says what it costs if it is wrong, so you can reverse any of them.
 
@@ -95,6 +95,7 @@ Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These
 | 61 | The sanitiser checks the scan header and requires image data after it | A JPEG with an empty scan passed and would show as a broken image | None |
 | 62 | Approving clears old reports and publishes in one transaction | A report filed just after approval could be erased | None |
 | 63 | The deploy job gives the Cloudflare token only to the two wrangler steps, and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
+| 64 | Round 2: the ban resolves the bench, its owner and the Google account in one query and tells the admin if there was nobody to ban; account deletion lists photos and deletes in one transaction; a report and its takedown are one transaction | Three remaining races between a slow request and a deletion, an upload or an approval | None |
 
 Left as designed: a library photo with no location data still takes its pin from the device's current position, shown with a "From your device" badge for the user to confirm.
 
@@ -102,10 +103,10 @@ Review findings that were looked at and left for later are listed, with reasons,
 
 ## Outstanding: needs you
 
-1. **Google OAuth client.** Create one and try a real sign-in and sign-out.
-2. **Moderation trial.** Cloudflare account id, an API token, and sample photos including ones that should be refused.
-3. **Deploy.** Create the D1 database and R2 bucket, set secrets, deploy, and add the production redirect address to the OAuth client.
-4. **Phone test.** Camera, location, a real upload, and the console checks listed in the README.
+1. **Google OAuth client.** Done: created, and a real sign-in worked on the deployed site.
+2. **Moderation trial.** Partly done: a photo with a face and a non-bench photo were both held for review on the live site. Still to do: confirm a real bench photo publishes.
+3. **Deploy.** Done by hand: database, bucket, secrets and Worker are live. Still to do: confirm the automatic deploy on the first push to `main`.
+4. **Phone test.** Still to do: camera, location, a real upload, and the console checks listed in the README.
 5. **Merge.** The build is pull request 1, `build-v1` into `main`. Merging it triggers the first automatic deploy.
 
 ## Open questions for you

@@ -15,26 +15,33 @@ export async function reportBench(
 	const bench = await getBench(db, benchId);
 	if (bench?.status !== 'published') return 'not_found';
 
-	const insert = await db
-		.prepare('INSERT OR IGNORE INTO reports (id, bench_id, user_id, reason, created_at) VALUES (?, ?, ?, ?, ?)')
-		.bind(crypto.randomUUID(), benchId, user.id, trimmed, now)
-		.run();
-	if (insert.meta.changes === 0) return 'already_reported';
-
-	const takeDown = (reason: string) =>
+	// The report and the takedown are one transaction, and the takedown's conditions are evaluated inside it:
+	// the bench must still be published, this report must have been stored, and the threshold is counted
+	// from the reports that exist now. A slow request cannot act on a count an approval has since cleared.
+	const reportId = crypto.randomUUID();
+	const isAdmin = user.role === 'admin';
+	const [insert] = await db.batch([
 		db
-			.prepare("UPDATE benches SET status = 'pending', moderation_reason = ? WHERE id = ? AND status = 'published'")
-			.bind(reason, benchId)
-			.run();
+			.prepare(
+				`INSERT OR IGNORE INTO reports (id, bench_id, user_id, reason, created_at)
+				 SELECT ?1, ?2, ?3, ?4, ?5
+				 WHERE EXISTS (SELECT 1 FROM benches WHERE id = ?2 AND status = 'published')`
+			)
+			.bind(reportId, benchId, user.id, trimmed, now),
+		// An admin's report is the takedown route for a published bench: it goes back to the queue at once.
+		db
+			.prepare(
+				`UPDATE benches SET status = 'pending', moderation_reason = ?1
+				 WHERE id = ?2 AND status = 'published'
+				   AND EXISTS (SELECT 1 FROM reports WHERE id = ?3)
+				   AND (?4 = 1 OR (SELECT COUNT(*) FROM reports WHERE bench_id = ?2) >= ?5)`
+			)
+			.bind(isAdmin ? 'Taken down by an admin.' : 'Reported by users.', benchId, reportId, isAdmin ? 1 : 0, REPORT_THRESHOLD)
+	]);
+	if (insert.meta.changes > 0) return 'reported';
 
-	// An admin's report is the takedown route for a published bench: it goes back to the queue at once.
-	if (user.role === 'admin') {
-		await takeDown('Taken down by an admin.');
-		return 'reported';
-	}
-	const count = await db.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(benchId).first<{ n: number }>();
-	if ((count?.n ?? 0) >= REPORT_THRESHOLD) await takeDown('Reported by users.');
-	return 'reported';
+	const mine = await db.prepare('SELECT 1 AS hit FROM reports WHERE bench_id = ? AND user_id = ?').bind(benchId, user.id).first();
+	return mine ? 'already_reported' : 'not_found';
 }
 
 export interface QueueItem {

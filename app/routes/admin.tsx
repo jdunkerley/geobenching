@@ -8,9 +8,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { useFetcher } from "react-router";
-import { getBench } from "~/.server/benches";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
-import { approveBench, banUser, rejectBench } from "~/.server/lifecycle";
+import { approveBench, banBenchOwner, rejectBench } from "~/.server/lifecycle";
 import { listQueue, type QueueItem } from "~/.server/reports";
 import { AppHeader } from "~/components/app-header";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -37,7 +36,7 @@ export async function loader({ context }: Route.LoaderArgs) {
 
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
-  const admin = requireAdmin(context);
+  requireAdmin(context);
   const env = bindings();
   const form = await request.formData();
   const text = (name: string) => {
@@ -55,12 +54,12 @@ export async function action({ request, context }: Route.ActionArgs) {
       if (!benchId) break;
       await rejectBench(env.DB, env.PHOTOS, benchId);
       return { ok: true };
-    case "ban": {
-      const bench = benchId ? await getBench(env.DB, benchId) : null;
-      if (!bench || bench.userId === admin.id) break;
-      await banUser(env.DB, env.PHOTOS, bench.userId);
+    case "ban":
+      if (!benchId) break;
+      // Anything but "banned" (bench or owner gone, or the owner is an admin) is reported as a failure.
+      if ((await banBenchOwner(env.DB, env.PHOTOS, benchId)) !== "banned")
+        break;
       return { ok: true };
-    }
   }
   return Response.json(
     { message: "That action could not be carried out." },

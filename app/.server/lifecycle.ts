@@ -12,11 +12,6 @@ async function tryDeletePhotos(bucket: R2Bucket, photoKey: string): Promise<void
 	}
 }
 
-async function photoKeysOf(db: D1Database, userId: string): Promise<string[]> {
-	const { results } = await db.prepare('SELECT photo_key FROM benches WHERE user_id = ?').bind(userId).all<{ photo_key: string }>();
-	return results.map((r) => r.photo_key);
-}
-
 export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: string, actor: User): Promise<boolean> {
 	const bench = await getBench(db, benchId);
 	if (!bench) return false;
@@ -44,18 +39,16 @@ export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: str
 	await tryDeletePhotos(bucket, bench.photoKey);
 }
 
-export async function banUser(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
-	const user = await db
-		.prepare('SELECT role, google_sub FROM users WHERE id = ?')
-		.bind(userId)
-		.first<{ role: string; google_sub: string }>();
-	if (!user || user.role === 'admin') return;
-	const sub = user.google_sub;
+export type BanResult = 'banned' | 'not_found' | 'is_admin';
+
+/**
+ * Suspends a Google account. The subject key outlives the account, so deleting it and signing in again
+ * does not lift the ban. Everything targets the Google account, not a row id, so it still lands if the
+ * account was deleted and recreated a moment ago; account creation checks banned_subjects in its own insert.
+ */
+async function banSubject(db: D1Database, bucket: R2Bucket, sub: string): Promise<void> {
 	const subjectKey = await subjectKeyFor(sub);
 	const owner = '(SELECT id FROM users WHERE google_sub = ?)';
-	// The subject key outlives the account, so deleting it and signing in again does not lift the ban.
-	// Everything targets the Google account, not the row id, so it still lands if the account was
-	// deleted and recreated a moment ago; account creation checks banned_subjects in its own insert.
 	await db.batch([
 		db.prepare('INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) VALUES (?, ?)').bind(subjectKey, Date.now()),
 		db.prepare('UPDATE users SET banned = 1 WHERE google_sub = ?').bind(sub),
@@ -67,9 +60,39 @@ export async function banUser(db: D1Database, bucket: R2Bucket, userId: string):
 	for (const { photo_key } of results) await tryDeletePhotos(bucket, photo_key);
 }
 
+/** Says what happened, so the caller never reports a ban that was not recorded. */
+export async function banUser(db: D1Database, bucket: R2Bucket, userId: string): Promise<BanResult> {
+	const user = await db
+		.prepare('SELECT role, google_sub FROM users WHERE id = ?')
+		.bind(userId)
+		.first<{ role: string; google_sub: string }>();
+	if (!user) return 'not_found';
+	if (user.role === 'admin') return 'is_admin';
+	await banSubject(db, bucket, user.google_sub);
+	return 'banned';
+}
+
+/**
+ * Bans the owner of a bench. The bench, its owner's role and the Google account are read in one query,
+ * so there is no gap in which the owner can delete the account between finding the bench and banning.
+ */
+export async function banBenchOwner(db: D1Database, bucket: R2Bucket, benchId: string): Promise<BanResult> {
+	const owner = await db
+		.prepare('SELECT u.role, u.google_sub FROM benches b JOIN users u ON u.id = b.user_id WHERE b.id = ?')
+		.bind(benchId)
+		.first<{ role: string; google_sub: string }>();
+	if (!owner) return 'not_found';
+	if (owner.role === 'admin') return 'is_admin';
+	await banSubject(db, bucket, owner.google_sub);
+	return 'banned';
+}
+
 export async function deleteAccount(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
-	const keys = await photoKeysOf(db, userId);
-	// benches, sessions and reports go with the user via ON DELETE CASCADE
-	await db.prepare('DELETE FROM users WHERE id = ?').bind(userId).run();
-	for (const key of keys) await tryDeletePhotos(bucket, key);
+	// One transaction: the photo list and the delete see the same benches, so an upload landing
+	// at that moment cannot leave photos behind. Benches, sessions and reports go with the user via ON DELETE CASCADE.
+	const [keys] = await db.batch<{ photo_key: string }>([
+		db.prepare('SELECT photo_key FROM benches WHERE user_id = ?').bind(userId),
+		db.prepare('DELETE FROM users WHERE id = ?').bind(userId)
+	]);
+	for (const { photo_key } of keys.results) await tryDeletePhotos(bucket, photo_key);
 }
