@@ -1,8 +1,8 @@
 import { listPublishedInBox } from "~/.server/benches";
-import { parseBbox, parseNumber } from "~/.server/input";
 import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
+import { parseBbox, parseNumber } from "~/.server/input";
 import { getModerator } from "~/.server/moderation";
-import { LIMITS, createBench } from "~/.server/upload";
+import { createBench, LIMITS } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
 
 const bad = (message: string) => Response.json({ message }, { status: 400 });
@@ -20,7 +20,13 @@ export async function loader({ request }: Route.LoaderArgs) {
       features: benches.map((b) => ({
         type: "Feature",
         geometry: { type: "Point", coordinates: [b.lng, b.lat] },
-        properties: { id: b.id, note: b.note, displayName: b.displayName, added: b.added, photoKey: b.photoKey },
+        properties: {
+          id: b.id,
+          note: b.note,
+          displayName: b.displayName,
+          added: b.added,
+          photoKey: b.photoKey,
+        },
       })),
     },
     { headers: { "cache-control": "public, max-age=60" } },
@@ -43,7 +49,8 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
   const main = form.get("main");
   const thumb = form.get("thumb");
-  if (!(main instanceof File) || !(thumb instanceof File)) return bad("Photo missing.");
+  if (!(main instanceof File) || !(thumb instanceof File))
+    return bad("Photo missing.");
   if (main.size > LIMITS.mainBytes) return bad("Photo is too large.");
   if (thumb.size > LIMITS.thumbBytes) return bad("Thumbnail is too large.");
   const lat = parseNumber(form.get("lat"));
@@ -64,7 +71,10 @@ export async function action({ request, context }: Route.ActionArgs) {
   );
 
   if (result.kind === "error") {
-    return Response.json({ message: result.message, resetAt: result.resetAt }, { status: result.httpStatus });
+    return Response.json(
+      { message: result.message, resetAt: result.resetAt },
+      { status: result.httpStatus },
+    );
   }
   return Response.json(result, { status: 201 });
 }

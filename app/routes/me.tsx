@@ -19,8 +19,22 @@ import {
 } from "~/components/ui/alert-dialog";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardDescription, CardFooter, CardHeader, CardPanel, CardTitle } from "~/components/ui/card";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+} from "~/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import type { Route } from "./+types/me";
@@ -55,36 +69,70 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   switch (form.get("intent")) {
     case "rename": {
-      if (user.banned) return data({ error: "This account has been suspended." }, { status: 403 });
+      if (user.banned)
+        return data(
+          { error: "This account has been suspended." },
+          { status: 403 },
+        );
       const name = form.get("displayName");
-      const result = await setDisplayName(env.DB, user.id, typeof name === "string" ? name : "");
-      return result.ok ? { saved: true } : data({ error: result.error }, { status: 400 });
+      const result = await setDisplayName(
+        env.DB,
+        user.id,
+        typeof name === "string" ? name : "",
+      );
+      return result.ok
+        ? { saved: true }
+        : data({ error: result.error }, { status: 400 });
     }
     case "deleteBench": {
       const id = form.get("benchId");
       const bench = typeof id === "string" ? await getBench(env.DB, id) : null;
-      if (!bench || bench.userId !== user.id || !(await removeBench(env.DB, env.PHOTOS, bench.id, user))) {
+      if (
+        !bench ||
+        bench.userId !== user.id ||
+        !(await removeBench(env.DB, env.PHOTOS, bench.id, user))
+      ) {
         return data({ error: "Bench not found." }, { status: 404 });
       }
       return { deleted: true };
     }
     case "deleteAccount":
       await deleteAccount(env.DB, env.PHOTOS, user.id);
-      return redirect("/", { headers: { "Set-Cookie": await clear(sessionCookie) } });
+      return redirect("/", {
+        headers: { "Set-Cookie": await clear(sessionCookie) },
+      });
     default:
-      return data({ error: "That action could not be carried out." }, { status: 400 });
+      return data(
+        { error: "That action could not be carried out." },
+        { status: 400 },
+      );
   }
 }
 
 type Bench = Route.ComponentProps["loaderData"]["benches"][number];
 
-const STATUS: Record<Bench["status"], { label: string; variant: "success" | "warning" | "error" }> = {
+const STATUS: Record<
+  Bench["status"],
+  { label: string; variant: "success" | "warning" | "error" }
+> = {
   published: { label: "On the map", variant: "success" },
   pending: { label: "Waiting for review", variant: "warning" },
   rejected: { label: "Not accepted", variant: "error" },
 };
 
-function ConfirmDelete({ trigger, title, description, action, onConfirm }: { trigger: React.ReactElement; title: string; description: string; action: string; onConfirm: () => void }) {
+function ConfirmDelete({
+  trigger,
+  title,
+  description,
+  action,
+  onConfirm,
+}: {
+  trigger: React.ReactElement;
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => void;
+}) {
   return (
     <AlertDialog>
       <AlertDialogTrigger render={trigger} />
@@ -94,8 +142,13 @@ function ConfirmDelete({ trigger, title, description, action, onConfirm }: { tri
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
-          <AlertDialogClose render={<Button variant="destructive" />} onClick={onConfirm}>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            Cancel
+          </AlertDialogClose>
+          <AlertDialogClose
+            render={<Button variant="destructive" />}
+            onClick={onConfirm}
+          >
             {action}
           </AlertDialogClose>
         </AlertDialogFooter>
@@ -111,7 +164,11 @@ function BenchRow({ bench }: { bench: Bench }) {
   return (
     <li className="flex gap-3 py-4">
       {bench.photoKey ? (
-        <img src={`/photos/${bench.photoKey}/thumb`} alt="" className="size-20 shrink-0 rounded-xl bg-muted object-cover" />
+        <img
+          src={`/photos/${bench.photoKey}/thumb`}
+          alt=""
+          className="size-20 shrink-0 rounded-xl bg-muted object-cover"
+        />
       ) : (
         <div className="flex size-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted text-muted-foreground text-xs">
           <ImageOffIcon className="size-5" />
@@ -123,20 +180,36 @@ function BenchRow({ bench }: { bench: Bench }) {
           <Badge variant={status.variant}>{status.label}</Badge>
           <span className="text-muted-foreground text-xs">{bench.added}</span>
         </div>
-        <p className="truncate font-medium text-sm">{bench.note ?? "No note"}</p>
-        {bench.reason && <p className="text-muted-foreground text-sm">{bench.reason}</p>}
-        {failure && <p className="text-destructive-foreground text-sm">{failure}</p>}
+        <p className="truncate font-medium text-sm">
+          {bench.note ?? "No note"}
+        </p>
+        {bench.reason && (
+          <p className="text-muted-foreground text-sm">{bench.reason}</p>
+        )}
+        {failure && (
+          <p className="text-destructive-foreground text-sm">{failure}</p>
+        )}
       </div>
       <ConfirmDelete
         trigger={
-          <Button aria-label="Delete bench" size="icon" variant="ghost" disabled={fetcher.state !== "idle"}>
+          <Button
+            aria-label="Delete bench"
+            size="icon"
+            variant="ghost"
+            disabled={fetcher.state !== "idle"}
+          >
             <Trash2Icon />
           </Button>
         }
         title="Delete this bench?"
         description="The bench and its photo will be removed from the map. This cannot be undone."
         action="Delete bench"
-        onConfirm={() => fetcher.submit({ intent: "deleteBench", benchId: bench.id }, { method: "post" })}
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "deleteBench", benchId: bench.id },
+            { method: "post" },
+          )
+        }
       />
     </li>
   );
@@ -146,7 +219,9 @@ export default function Me({ loaderData }: Route.ComponentProps) {
   const { displayName, banned, welcome, benches } = loaderData;
   const rename = useFetcher();
   const submit = useSubmit();
-  const renamed = rename.data as { saved?: boolean; error?: string } | undefined;
+  const renamed = rename.data as
+    | { saved?: boolean; error?: string }
+    | undefined;
   const renameNote = renamed?.error ?? (renamed?.saved ? "Saved." : null);
 
   return (
@@ -156,30 +231,47 @@ export default function Me({ loaderData }: Route.ComponentProps) {
         {welcome && (
           <Alert variant="info">
             <AlertDescription>
-              Welcome to GeoBenching. Your display name is shown publicly next to your benches. Change it below if you would like.
+              Welcome to GeoBenching. Your display name is shown publicly next
+              to your benches. Change it below if you would like.
             </AlertDescription>
           </Alert>
         )}
         {banned && (
           <Alert variant="error">
-            <AlertDescription>This account has been suspended. You can still delete it below.</AlertDescription>
+            <AlertDescription>
+              This account has been suspended. You can still delete it below.
+            </AlertDescription>
           </Alert>
         )}
 
         <Card>
           <CardHeader>
             <CardTitle>Display name</CardTitle>
-            <CardDescription>Shown publicly next to the benches you add.</CardDescription>
+            <CardDescription>
+              Shown publicly next to the benches you add.
+            </CardDescription>
           </CardHeader>
           <CardPanel>
             <rename.Form method="post" className="flex items-end gap-2">
               <input type="hidden" name="intent" value="rename" />
               <Field className="flex-1">
                 <FieldLabel className="sr-only">Display name</FieldLabel>
-                <Input name="displayName" defaultValue={displayName} maxLength={40} required />
-                {renameNote && <FieldDescription>{renameNote}</FieldDescription>}
+                <Input
+                  name="displayName"
+                  defaultValue={displayName}
+                  maxLength={40}
+                  required
+                />
+                {renameNote && (
+                  <FieldDescription>{renameNote}</FieldDescription>
+                )}
               </Field>
-              <Button type="submit" variant="outline" disabled={rename.state !== "idle"} className={renameNote ? "mb-7" : undefined}>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={rename.state !== "idle"}
+                className={renameNote ? "mb-7" : undefined}
+              >
                 Save
               </Button>
             </rename.Form>
@@ -189,7 +281,10 @@ export default function Me({ loaderData }: Route.ComponentProps) {
         <section>
           <div className="flex items-center justify-between">
             <h2 className="font-heading font-semibold text-lg">
-              Benches <span className="font-normal text-muted-foreground">{benches.length}</span>
+              Benches{" "}
+              <span className="font-normal text-muted-foreground">
+                {benches.length}
+              </span>
             </h2>
             <Button size="sm" render={<Link to="/add" />}>
               <CameraIcon />
@@ -203,10 +298,14 @@ export default function Me({ loaderData }: Route.ComponentProps) {
                   <CameraIcon />
                 </EmptyMedia>
                 <EmptyTitle>No benches yet</EmptyTitle>
-                <EmptyDescription>Find a good one and add it to the map.</EmptyDescription>
+                <EmptyDescription>
+                  Find a good one and add it to the map.
+                </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button render={<Link to="/add" />}>Add your first bench</Button>
+                <Button render={<Link to="/add" />}>
+                  Add your first bench
+                </Button>
               </EmptyContent>
             </Empty>
           ) : (
@@ -221,15 +320,21 @@ export default function Me({ loaderData }: Route.ComponentProps) {
         <Card>
           <CardHeader>
             <CardTitle>Delete account</CardTitle>
-            <CardDescription>Removes your account, all your benches and all your photos.</CardDescription>
+            <CardDescription>
+              Removes your account, all your benches and all your photos.
+            </CardDescription>
           </CardHeader>
           <CardFooter>
             <ConfirmDelete
-              trigger={<Button variant="destructive-outline">Delete my account</Button>}
+              trigger={
+                <Button variant="destructive-outline">Delete my account</Button>
+              }
               title="Delete your account?"
               description="Your account, all your benches and all your photos will be deleted. This cannot be undone."
               action="Delete account"
-              onConfirm={() => submit({ intent: "deleteAccount" }, { method: "post" })}
+              onConfirm={() =>
+                submit({ intent: "deleteAccount" }, { method: "post" })
+              }
             />
           </CardFooter>
         </Card>

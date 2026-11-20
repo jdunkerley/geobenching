@@ -1,6 +1,4 @@
-export type SanitiseResult =
-	| { ok: true; bytes: Uint8Array; width: number; height: number }
-	| { ok: false; error: string };
+export type SanitiseResult = { ok: true; bytes: Uint8Array; width: number; height: number } | { ok: false; error: string };
 
 const fail = (error: string): SanitiseResult => ({ ok: false, error });
 
@@ -45,8 +43,7 @@ export function sanitiseJpeg(input: Uint8Array, maxDimension: number): SanitiseR
 		if (length < 2 || end > input.length) return fail('Truncated JPEG');
 
 		const isMetadata = (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
-		const isFrame =
-			marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+		const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 
 		if (isFrame) {
 			if (length < 8) return fail('Corrupt JPEG structure');

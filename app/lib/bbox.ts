@@ -48,7 +48,8 @@ export function paddedBox(b: Bounds): Box {
   const box = toBox(b.west - dx, b.south - dy, b.east + dx, b.north + dy);
   const s = clampLat(down(box.s));
   const n = clampLat(up(box.n));
-  if (b.east - b.west + 2 * dx >= 360 - 0.02) return { w: WORLD_W, s, e: WORLD_E, n };
+  if (b.east - b.west + 2 * dx >= 360 - 0.02)
+    return { w: WORLD_W, s, e: WORLD_E, n };
   return { w: down(box.w), s, e: up(box.e), n };
 }
 
@@ -57,15 +58,21 @@ export function formatBox(box: Box): string {
 }
 
 /** Reads "lat,lng" (as in `/?at=`), or null if it is missing, malformed or out of range. */
-export function parseCentre(raw: string | null): { lat: number; lng: number } | null {
-  const parts = raw?.split(",").map((part) => (part.trim() === "" ? Number.NaN : Number(part))) ?? [];
+export function parseCentre(
+  raw: string | null,
+): { lat: number; lng: number } | null {
+  const parts =
+    raw
+      ?.split(",")
+      .map((part) => (part.trim() === "" ? Number.NaN : Number(part))) ?? [];
   if (parts.length !== 2 || !parts.every(Number.isFinite)) return null;
   const [lat, lng] = parts;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
   return { lat, lng };
 }
 
-const span = (box: Box) => (box.e >= box.w ? box.e - box.w : box.e - box.w + 360);
+const span = (box: Box) =>
+  box.e >= box.w ? box.e - box.w : box.e - box.w + 360;
 
 /** Whether `inner` lies entirely inside `outer`, allowing for boxes across the antimeridian. */
 export function contains(outer: Box, inner: Box): boolean {

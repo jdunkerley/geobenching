@@ -14,13 +14,7 @@ export function canViewPhoto(bench: Pick<Bench, 'status' | 'userId'>, viewer: Us
 
 const notFound = () => new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
 
-export async function servePhoto(
-	db: D1Database,
-	bucket: R2Bucket,
-	viewer: User | null,
-	key: string,
-	size: string
-): Promise<Response> {
+export async function servePhoto(db: D1Database, bucket: R2Bucket, viewer: User | null, key: string, size: string): Promise<Response> {
 	if (!UUID.test(key) || (size !== 'main' && size !== 'thumb')) return notFound();
 	const bench = await getBenchByPhotoKey(db, key);
 	if (!bench || !canViewPhoto(bench, viewer)) return notFound();

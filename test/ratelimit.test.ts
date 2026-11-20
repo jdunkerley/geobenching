@@ -4,7 +4,7 @@ import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench } from '../app/.server/benches';
 import { deleteAccount, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
-import { UPLOADS_PER_DAY, checkUploadLimit, recordUpload } from '../app/.server/ratelimit';
+import { checkUploadLimit, recordUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyFor, subjectKeyOfUser } from '../app/.server/subject';
 import type { User } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
@@ -13,11 +13,13 @@ import { buildJpeg, makeUser } from './helpers';
 const DAY = 86_400_000;
 
 async function upload(user: User) {
-	const result = await createBench(
-		{ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(CLEAN) },
-		user,
-		{ main: buildJpeg(), thumb: buildJpeg({ width: 400, height: 300 }), lat: 1, lng: 1, note: null }
-	);
+	const result = await createBench({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(CLEAN) }, user, {
+		main: buildJpeg(),
+		thumb: buildJpeg({ width: 400, height: 300 }),
+		lat: 1,
+		lng: 1,
+		note: null
+	});
 	if (result.kind !== 'created') throw new Error(result.message);
 	return (await getBench(env.DB, result.benchId))!;
 }

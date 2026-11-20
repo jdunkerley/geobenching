@@ -11,7 +11,7 @@ describe('parseVerdict', () => {
 		expect(parseVerdict(JSON.stringify(good))).toEqual(good);
 	});
 	it('accepts JSON wrapped in a code fence or prose', () => {
-		expect(parseVerdict('Here you go:\n```json\n' + JSON.stringify(good) + '\n```')).toEqual(good);
+		expect(parseVerdict(`Here you go:\n\`\`\`json\n${JSON.stringify(good)}\n\`\`\``)).toEqual(good);
 	});
 	it('ignores extra fields', () => {
 		expect(parseVerdict({ ...good, confidence: 0.9 })).toEqual(good);

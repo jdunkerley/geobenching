@@ -19,6 +19,12 @@ The Workers AI binding is remote-only, so `npm run dev` needs a Cloudflare login
 
 `npm test` runs the server modules inside the Workers runtime against local D1 and R2.
 
+## Code checks
+
+- `npm run check` runs Biome (formatting, lint rules, import order). `npm run check:fix` applies the safe fixes.
+- `npm run secrets` scans the git history with [gitleaks](https://github.com/gitleaks/gitleaks), which must be installed first (`winget install Gitleaks.Gitleaks`).
+- GitHub Actions (`.github/workflows/ci.yml`) runs Biome, the type check and gitleaks on every pull request and push to `main`.
+
 ## Deploy
 
 `npm run deploy`. Apply new migrations first with `npx wrangler d1 migrations apply geobenching --remote`.

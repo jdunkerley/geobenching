@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { redirectDocument, type RouterContextProvider } from 'react-router';
+import { type RouterContextProvider, redirectDocument } from 'react-router';
 import { userContext } from './context';
 import { isSameOrigin } from './input';
 import type { User } from './types';

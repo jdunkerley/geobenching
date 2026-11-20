@@ -21,7 +21,9 @@ export async function loadMapLibre() {
  */
 export function collapseAttribution(map: MlMap): void {
   map.once("load", () => {
-    const attribution = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    const attribution = map
+      .getContainer()
+      .querySelector(".maplibregl-ctrl-attrib");
     attribution?.classList.remove("maplibregl-compact-show");
     attribution?.removeAttribute("open");
   });

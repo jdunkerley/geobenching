@@ -4,14 +4,25 @@ import { Link, useSearchParams } from "react-router";
 import { AppHeader } from "~/components/app-header";
 import { BenchMap, type BenchSummary } from "~/components/bench-map";
 import { Button } from "~/components/ui/button";
-import { Drawer, DrawerDescription, DrawerFooter, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from "~/components/ui/drawer";
+import {
+  Drawer,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from "~/components/ui/drawer";
 import { Textarea } from "~/components/ui/textarea";
 import { parseCentre } from "~/lib/bbox";
 import { formatMonth } from "~/lib/format";
 import { useUser } from "~/lib/session";
 
 export function meta() {
-  return [{ title: "GeoBenching" }, { name: "description", content: "A map of benches, one photo at a time." }];
+  return [
+    { title: "GeoBenching" },
+    { name: "description", content: "A map of benches, one photo at a time." },
+  ];
 }
 
 type ReportState = "closed" | "open" | "sending" | "sent" | "failed";
@@ -49,23 +60,38 @@ export default function Home() {
     <div className="relative h-dvh w-full overflow-hidden">
       <AppHeader floating />
 
-      <BenchMap selectedId={selected?.id ?? null} onSelect={select} initialCentre={initialCentre} />
+      <BenchMap
+        selectedId={selected?.id ?? null}
+        onSelect={select}
+        initialCentre={initialCentre}
+      />
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {signedIn ? (
-          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<Link to="/add" />}>
+          <Button
+            size="xl"
+            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+            render={<Link to="/add" />}
+          >
             <CameraIcon />
             Add a bench
           </Button>
         ) : (
-          <Button size="xl" className="pointer-events-auto h-13 rounded-full px-6 shadow-lg" render={<a href="/auth/google" />}>
+          <Button
+            size="xl"
+            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+            render={<a href="/auth/google" />}
+          >
             <CameraIcon />
             Sign in to add a bench
           </Button>
         )}
       </div>
 
-      <Drawer open={selected !== null} onOpenChange={(open) => !open && select(null)}>
+      <Drawer
+        open={selected !== null}
+        onOpenChange={(open) => !open && select(null)}
+      >
         <DrawerPopup showBar className="mx-auto max-w-lg">
           {selected && (
             <>
@@ -85,13 +111,23 @@ export default function Home() {
               {signedIn && (
                 <DrawerFooter>
                   {report === "closed" && (
-                    <Button variant="ghost" size="sm" onClick={() => setReport("open")}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setReport("open")}
+                    >
                       <FlagIcon />
                       Report this bench
                     </Button>
                   )}
-                  {report === "sent" && <p className="text-muted-foreground text-sm">Reported, thank you.</p>}
-                  {(report === "open" || report === "sending" || report === "failed") && (
+                  {report === "sent" && (
+                    <p className="text-muted-foreground text-sm">
+                      Reported, thank you.
+                    </p>
+                  )}
+                  {(report === "open" ||
+                    report === "sending" ||
+                    report === "failed") && (
                     <div className="flex w-full flex-col gap-2">
                       <Textarea
                         value={reason}
@@ -101,12 +137,25 @@ export default function Home() {
                         placeholder="What is wrong with this bench?"
                         onChange={(event) => setReason(event.target.value)}
                       />
-                      {report === "failed" && <p className="text-destructive-foreground text-sm">The report could not be sent. Please try again.</p>}
+                      {report === "failed" && (
+                        <p className="text-destructive-foreground text-sm">
+                          The report could not be sent. Please try again.
+                        </p>
+                      )}
                       <div className="flex justify-end gap-2">
-                        <Button variant="ghost" size="sm" disabled={report === "sending"} onClick={() => setReport("closed")}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={report === "sending"}
+                          onClick={() => setReport("closed")}
+                        >
                           Cancel
                         </Button>
-                        <Button size="sm" disabled={!reason.trim() || report === "sending"} onClick={sendReport}>
+                        <Button
+                          size="sm"
+                          disabled={!reason.trim() || report === "sending"}
+                          onClick={sendReport}
+                        >
                           Send report
                         </Button>
                       </div>

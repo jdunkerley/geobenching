@@ -5,8 +5,8 @@ import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyOfUser } from '../app/.server/subject';
-import { createBench, type UploadInput } from '../app/.server/upload';
 import type { Moderator } from '../app/.server/types';
+import { createBench, type UploadInput } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 const input = (over: Partial<UploadInput> = {}): UploadInput => ({
@@ -44,10 +44,12 @@ const recordingBucket = (overrides: { delete?: R2Bucket['delete'] } = {}) => {
 			puts.push(key);
 			return env.PHOTOS.put(key, value, options);
 		},
-		delete: overrides.delete ?? (async (keys: string | string[]) => {
-			deletes.push(...(Array.isArray(keys) ? keys : [keys]));
-			return env.PHOTOS.delete(keys);
-		})
+		delete:
+			overrides.delete ??
+			(async (keys: string | string[]) => {
+				deletes.push(...(Array.isArray(keys) ? keys : [keys]));
+				return env.PHOTOS.delete(keys);
+			})
 	} as unknown as R2Bucket;
 	return { bucket, puts, deletes };
 };
@@ -98,7 +100,11 @@ describe('createBench', () => {
 
 	it('marks a rejected bench as rejected even when deleting its photos fails', async () => {
 		const user = await makeUser();
-		const { bucket } = recordingBucket({ delete: async () => { throw new Error('R2 delete down'); } });
+		const { bucket } = recordingBucket({
+			delete: async () => {
+				throw new Error('R2 delete down');
+			}
+		});
 		const result = await quietly(() =>
 			createBench({ db: env.DB, bucket, moderator: new FakeModerator({ ...CLEAN, unsafe: true }) }, user, input())
 		);
@@ -185,7 +191,12 @@ describe('createBench', () => {
 			(await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>())!.n;
 
 		await createBench(deps(), user, input({ lat: 91 }));
-		const brokenBucket = { put: async () => { throw new Error('R2 down'); }, delete: async () => {} } as unknown as R2Bucket;
+		const brokenBucket = {
+			put: async () => {
+				throw new Error('R2 down');
+			},
+			delete: async () => {}
+		} as unknown as R2Bucket;
 		await quietly(() => createBench({ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN) }, user, input()));
 		expect(await slots()).toBe(0);
 
@@ -205,7 +216,9 @@ describe('createBench', () => {
 	it('returns 500 and creates no row when storage fails', async () => {
 		const user = await makeUser();
 		const brokenBucket = {
-			put: async () => { throw new Error('R2 down'); },
+			put: async () => {
+				throw new Error('R2 down');
+			},
 			delete: async () => {}
 		} as unknown as R2Bucket;
 		const result = await quietly(() =>

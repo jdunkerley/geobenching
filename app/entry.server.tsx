@@ -1,7 +1,7 @@
-import type { EntryContext, RouterContextProvider } from "react-router";
-import { ServerRouter } from "react-router";
 import { isbot } from "isbot";
 import { renderToReadableStream } from "react-dom/server";
+import type { EntryContext, RouterContextProvider } from "react-router";
+import { ServerRouter } from "react-router";
 import { nonceContext } from "./.server/context";
 
 const TILES = "https://tiles.openfreemap.org";
@@ -41,7 +41,7 @@ export default async function handleRequest(
   }
 
   let shellRendered = false;
-  let userAgent = request.headers.get("user-agent");
+  const userAgent = request.headers.get("user-agent");
 
   const body = await renderToReadableStream(
     <ServerRouter context={routerContext} url={request.url} nonce={nonce} />,
@@ -69,7 +69,10 @@ export default async function handleRequest(
 
   responseHeaders.set("Content-Type", "text/html");
   if (import.meta.env.PROD) {
-    responseHeaders.set("Content-Security-Policy", contentSecurityPolicy(nonce));
+    responseHeaders.set(
+      "Content-Security-Policy",
+      contentSecurityPolicy(nonce),
+    );
   }
   return new Response(body, {
     headers: responseHeaders,

@@ -1,4 +1,12 @@
-import { CheckIcon, CircleCheckIcon, EllipsisIcon, FlagIcon, ShieldAlertIcon, UserXIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
+  FlagIcon,
+  ShieldAlertIcon,
+  UserXIcon,
+  XIcon,
+} from "lucide-react";
 import { useFetcher } from "react-router";
 import { getBench } from "~/.server/benches";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
@@ -8,7 +16,13 @@ import { AppHeader } from "~/components/app-header";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardFooter, CardPanel } from "~/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import type { Route } from "./+types/admin";
 
@@ -48,7 +62,10 @@ export async function action({ request, context }: Route.ActionArgs) {
       return { ok: true };
     }
   }
-  return Response.json({ message: "That action could not be carried out." }, { status: 400 });
+  return Response.json(
+    { message: "That action could not be carried out." },
+    { status: 400 },
+  );
 }
 
 function QueueCard({ item }: { item: QueueItem }) {
@@ -62,11 +79,24 @@ function QueueCard({ item }: { item: QueueItem }) {
     <Card>
       <CardPanel className="flex flex-col gap-3">
         <div className="relative">
-          <a href={`/photos/${item.photoKey}/main`} target="_blank" rel="noopener">
-            <img src={`/photos/${item.photoKey}/main`} alt="Submitted bench" className="aspect-4/3 w-full rounded-xl object-cover" />
+          <a
+            href={`/photos/${item.photoKey}/main`}
+            target="_blank"
+            rel="noopener"
+          >
+            <img
+              src={`/photos/${item.photoKey}/main`}
+              alt="Submitted bench"
+              className="aspect-4/3 w-full rounded-xl object-cover"
+            />
           </a>
           {/* The thumbnail is a separate upload and is published too, so it must be reviewed as well. */}
-          <a href={`/photos/${item.photoKey}/thumb`} target="_blank" rel="noopener" className="absolute bottom-2 left-2">
+          <a
+            href={`/photos/${item.photoKey}/thumb`}
+            target="_blank"
+            rel="noopener"
+            className="absolute bottom-2 left-2"
+          >
             <img
               src={`/photos/${item.photoKey}/thumb`}
               alt="Thumbnail as it will be published"
@@ -77,14 +107,24 @@ function QueueCard({ item }: { item: QueueItem }) {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="font-medium">{item.note ?? "No note"}</p>
-            <p className="text-muted-foreground text-sm">Added by {item.ownerName}</p>
+            <p className="text-muted-foreground text-sm">
+              Added by {item.ownerName}
+            </p>
           </div>
           <Menu>
-            <MenuTrigger render={<Button aria-label="More actions" size="icon" variant="ghost" />}>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem variant="destructive" disabled={busy} onClick={() => send("ban")}>
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("ban")}
+              >
                 <UserXIcon />
                 Ban {item.ownerName} and reject all their benches
               </MenuItem>
@@ -95,10 +135,15 @@ function QueueCard({ item }: { item: QueueItem }) {
         {item.reportReasons.length > 0 ? (
           <Alert variant="error">
             <FlagIcon />
-            <AlertTitle>{item.reportReasons.length === 1 ? "Reported once" : `Reported ${item.reportReasons.length} times`}</AlertTitle>
+            <AlertTitle>
+              {item.reportReasons.length === 1
+                ? "Reported once"
+                : `Reported ${item.reportReasons.length} times`}
+            </AlertTitle>
             <AlertDescription>
               <ul className="list-disc ps-4">
                 {item.reportReasons.map((reason, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: reasons are a static list with no ids and may repeat.
                   <li key={index}>{reason}</li>
                 ))}
               </ul>
@@ -108,13 +153,21 @@ function QueueCard({ item }: { item: QueueItem }) {
           <Alert variant="warning">
             <ShieldAlertIcon />
             <AlertTitle>Held by the automated check</AlertTitle>
-            <AlertDescription>{item.moderationReason ?? "No reason was recorded."}</AlertDescription>
+            <AlertDescription>
+              {item.moderationReason ?? "No reason was recorded."}
+            </AlertDescription>
           </Alert>
         )}
       </CardPanel>
-      {message && <p className="text-destructive-foreground text-sm">{message}</p>}
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
       <CardFooter className="grid grid-cols-2 gap-2">
-        <Button variant="destructive-outline" disabled={busy} onClick={() => send("reject")}>
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("reject")}
+        >
           <XIcon />
           Reject
         </Button>
@@ -135,7 +188,8 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
       <AppHeader title="Review queue" />
       <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
         <p className="text-muted-foreground text-sm">
-          {queue.length === 1 ? "1 bench is" : `${queue.length} benches are`} waiting for a decision.
+          {queue.length === 1 ? "1 bench is" : `${queue.length} benches are`}{" "}
+          waiting for a decision.
         </p>
 
         {queue.length === 0 && (
@@ -145,7 +199,9 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
                 <CircleCheckIcon />
               </EmptyMedia>
               <EmptyTitle>All clear</EmptyTitle>
-              <EmptyDescription>Nothing is waiting for review.</EmptyDescription>
+              <EmptyDescription>
+                Nothing is waiting for review.
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}

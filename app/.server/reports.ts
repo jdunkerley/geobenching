@@ -13,7 +13,7 @@ export async function reportBench(
 	const trimmed = reason.trim();
 	if (trimmed.length < 1 || trimmed.length > 280) return 'invalid_reason';
 	const bench = await getBench(db, benchId);
-	if (!bench || bench.status !== 'published') return 'not_found';
+	if (bench?.status !== 'published') return 'not_found';
 
 	const insert = await db
 		.prepare('INSERT OR IGNORE INTO reports (id, bench_id, user_id, reason, created_at) VALUES (?, ?, ?, ?, ?)')
@@ -56,9 +56,7 @@ export async function listQueue(db: D1Database): Promise<QueueItem[]> {
 		)
 		.all<{ id: string; photo_key: string; note: string | null; moderation_reason: string | null; user_id: string; display_name: string }>();
 	const reports = await db
-		.prepare(
-			`SELECT r.bench_id, r.reason FROM reports r JOIN benches b ON b.id = r.bench_id WHERE b.status = 'pending'`
-		)
+		.prepare(`SELECT r.bench_id, r.reason FROM reports r JOIN benches b ON b.id = r.bench_id WHERE b.status = 'pending'`)
 		.all<{ bench_id: string; reason: string }>();
 	return benches.results.map((b) => ({
 		id: b.id,

@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { SESSION_MS, createSession, invalidateSession, validateSession } from '../app/.server/auth/session';
+import { createSession, invalidateSession, SESSION_MS, validateSession } from '../app/.server/auth/session';
 import { makeUser } from './helpers';
 
 describe('sessions', () => {

@@ -4,5 +4,11 @@ import type { Route } from "./+types/photos";
 
 export function loader({ params, context }: Route.LoaderArgs) {
   const env = bindings();
-  return servePhoto(env.DB, env.PHOTOS, currentUser(context), params.key, params.size);
+  return servePhoto(
+    env.DB,
+    env.PHOTOS,
+    currentUser(context),
+    params.key,
+    params.size,
+  );
 }

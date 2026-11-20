@@ -24,14 +24,11 @@ export async function upsertGoogleUser(
 		.bind(crypto.randomUUID(), googleSub, name, banned ? 1 : 0, now)
 		.run();
 	const created = await db.prepare(select).bind(googleSub).first<Row>();
-	return { user: toUser(created!), created: true };
+	if (!created) throw new Error('User row missing after insert');
+	return { user: toUser(created), created: true };
 }
 
-export async function setDisplayName(
-	db: D1Database,
-	userId: string,
-	name: string
-): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function setDisplayName(db: D1Database, userId: string, name: string): Promise<{ ok: true } | { ok: false; error: string }> {
 	const trimmed = name.trim();
 	if (trimmed.length < 1 || trimmed.length > 40) {
 		return { ok: false, error: 'Display name must be between 1 and 40 characters.' };

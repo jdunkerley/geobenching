@@ -1,7 +1,13 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import {
-	deleteBenchRow, getBench, getBenchByPhotoKey, insertBench, listByUser, listPublishedInBox, setBenchStatus
+	deleteBenchRow,
+	getBench,
+	getBenchByPhotoKey,
+	insertBench,
+	listByUser,
+	listPublishedInBox,
+	setBenchStatus
 } from '../app/.server/benches';
 import { makeUser } from './helpers';
 
@@ -16,7 +22,15 @@ describe('bench repository', () => {
 		const user = await makeUser();
 		const id = await add(user.id, 51.5, -0.1);
 		const bench = await getBench(env.DB, id);
-		expect(bench).toMatchObject({ id, userId: user.id, lat: 51.5, lng: -0.1, note: 'nice view', status: 'pending', moderationReason: null });
+		expect(bench).toMatchObject({
+			id,
+			userId: user.id,
+			lat: 51.5,
+			lng: -0.1,
+			note: 'nice view',
+			status: 'pending',
+			moderationReason: null
+		});
 		expect(await getBenchByPhotoKey(env.DB, bench!.photoKey)).toEqual(bench);
 	});
 
@@ -40,7 +54,15 @@ describe('bench repository', () => {
 		expect(ids).not.toContain(outside);
 
 		const row = found.find((b) => b.id === inside)!;
-		expect(row).toEqual({ id: inside, lat: 10.5, lng: 20.5, note: 'nice view', photoKey: expect.any(String), displayName: 'Ada', added: '2026-11' });
+		expect(row).toEqual({
+			id: inside,
+			lat: 10.5,
+			lng: 20.5,
+			note: 'nice view',
+			photoKey: expect.any(String),
+			displayName: 'Ada',
+			added: '2026-11'
+		});
 	});
 
 	it('handles a box that crosses the antimeridian', async () => {

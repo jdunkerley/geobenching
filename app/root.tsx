@@ -19,7 +19,10 @@ export const middleware: Route.MiddlewareFunction[] = [
   async ({ request, context }, next) => {
     context.set(nonceContext, crypto.randomUUID().replaceAll("-", ""));
     const token = await sessionCookie.parse(request.headers.get("Cookie"));
-    const user = typeof token === "string" && token ? await validateSession(bindings().DB, token) : null;
+    const user =
+      typeof token === "string" && token
+        ? await validateSession(bindings().DB, token)
+        : null;
     context.set(userContext, user);
 
     const response = await next();
@@ -45,7 +48,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <html lang="en">
       <head>
         <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, viewport-fit=cover"
+        />
         <Meta />
         <Links nonce={nonce} />
       </head>
@@ -70,7 +76,10 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   if (isRouteErrorResponse(error)) {
     message = error.status === 404 ? "404" : "Error";
     const fromGuard = (error.data as { message?: string } | null)?.message;
-    details = error.status === 404 ? "The requested page could not be found." : fromGuard || error.statusText || details;
+    details =
+      error.status === 404
+        ? "The requested page could not be found."
+        : fromGuard || error.statusText || details;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
     stack = error.stack;

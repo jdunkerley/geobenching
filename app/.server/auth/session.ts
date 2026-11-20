@@ -5,7 +5,10 @@ export const SESSION_MS = 30 * 86_400_000;
 
 function generateToken(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+	return btoa(String.fromCharCode(...bytes))
+		.replaceAll('+', '-')
+		.replaceAll('/', '_')
+		.replaceAll('=', '');
 }
 
 async function hashToken(token: string): Promise<string> {
@@ -27,11 +30,7 @@ export async function createSession(
 	return { token, expiresAt };
 }
 
-export async function validateSession(
-	db: D1Database,
-	token: string,
-	now: number = Date.now()
-): Promise<User | null> {
+export async function validateSession(db: D1Database, token: string, now: number = Date.now()): Promise<User | null> {
 	const idHash = await hashToken(token);
 	const row = await db
 		.prepare(
@@ -50,5 +49,8 @@ export async function validateSession(
 }
 
 export async function invalidateSession(db: D1Database, token: string): Promise<void> {
-	await db.prepare('DELETE FROM sessions WHERE id_hash = ?').bind(await hashToken(token)).run();
+	await db
+		.prepare('DELETE FROM sessions WHERE id_hash = ?')
+		.bind(await hashToken(token))
+		.run();
 }

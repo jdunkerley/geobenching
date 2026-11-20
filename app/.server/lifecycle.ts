@@ -44,7 +44,10 @@ export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: str
 }
 
 export async function banUser(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
-	const user = await db.prepare('SELECT role, google_sub FROM users WHERE id = ?').bind(userId).first<{ role: string; google_sub: string }>();
+	const user = await db
+		.prepare('SELECT role, google_sub FROM users WHERE id = ?')
+		.bind(userId)
+		.first<{ role: string; google_sub: string }>();
 	if (!user || user.role === 'admin') return;
 	const subjectKey = await subjectKeyFor(user.google_sub);
 	const keys = await photoKeysOf(db, userId);

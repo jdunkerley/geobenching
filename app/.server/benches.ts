@@ -10,7 +10,12 @@ export interface NewBench {
 	now: number;
 }
 
-export interface Box { w: number; s: number; e: number; n: number }
+export interface Box {
+	w: number;
+	s: number;
+	e: number;
+	n: number;
+}
 
 export interface PublicBench {
 	id: string;
@@ -23,15 +28,29 @@ export interface PublicBench {
 }
 
 type Row = {
-	id: string; user_id: string; lat: number; lng: number; note: string | null;
-	photo_key: string; status: BenchStatus; moderation_reason: string | null; created_at: number;
+	id: string;
+	user_id: string;
+	lat: number;
+	lng: number;
+	note: string | null;
+	photo_key: string;
+	status: BenchStatus;
+	moderation_reason: string | null;
+	created_at: number;
 };
 
 const COLUMNS = 'id, user_id, lat, lng, note, photo_key, status, moderation_reason, created_at';
 
 const toBench = (r: Row): Bench => ({
-	id: r.id, userId: r.user_id, lat: r.lat, lng: r.lng, note: r.note, photoKey: r.photo_key,
-	status: r.status, moderationReason: r.moderation_reason, createdAt: r.created_at
+	id: r.id,
+	userId: r.user_id,
+	lat: r.lat,
+	lng: r.lng,
+	note: r.note,
+	photoKey: r.photo_key,
+	status: r.status,
+	moderationReason: r.moderation_reason,
+	createdAt: r.created_at
 });
 
 export async function insertBench(db: D1Database, b: NewBench): Promise<void> {
@@ -70,16 +89,18 @@ export async function listPublishedInBox(db: D1Database, box: Box, limit = 2000)
 		.bind(box.s, box.n, box.w, box.e, limit)
 		.all<{ id: string; lat: number; lng: number; note: string | null; photo_key: string; created_at: number; display_name: string }>();
 	return results.map((r) => ({
-		id: r.id, lat: r.lat, lng: r.lng, note: r.note, photoKey: r.photo_key,
-		displayName: r.display_name, added: new Date(r.created_at).toISOString().slice(0, 7)
+		id: r.id,
+		lat: r.lat,
+		lng: r.lng,
+		note: r.note,
+		photoKey: r.photo_key,
+		displayName: r.display_name,
+		added: new Date(r.created_at).toISOString().slice(0, 7)
 	}));
 }
 
 export async function listByUser(db: D1Database, userId: string): Promise<Bench[]> {
-	const { results } = await db
-		.prepare(`SELECT ${COLUMNS} FROM benches WHERE user_id = ? ORDER BY created_at DESC`)
-		.bind(userId)
-		.all<Row>();
+	const { results } = await db.prepare(`SELECT ${COLUMNS} FROM benches WHERE user_id = ? ORDER BY created_at DESC`).bind(userId).all<Row>();
 	return results.map(toBench);
 }
 

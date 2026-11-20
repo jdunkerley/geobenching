@@ -26,21 +26,24 @@ export class WorkersAiModerator implements Moderator {
 
 	async moderate(jpeg: Uint8Array): Promise<Verdict> {
 		const dataUrl = `data:image/jpeg;base64,${toBase64(jpeg)}`;
-		const request = this.ai.run(MODEL as Parameters<Ai['run']>[0], {
-			messages: [
-				{ role: 'system', content: PROMPT },
-				{
-					role: 'user',
-					content: [
-						{ type: 'text', text: 'Assess this photo.' },
-						{ type: 'image_url', image_url: { url: dataUrl } }
-					]
-				}
-			],
-			response_format: { type: 'json_schema', json_schema: SCHEMA },
-			max_tokens: 100,
-			temperature: 0
-		} as never);
+		const request = this.ai.run(
+			MODEL as Parameters<Ai['run']>[0],
+			{
+				messages: [
+					{ role: 'system', content: PROMPT },
+					{
+						role: 'user',
+						content: [
+							{ type: 'text', text: 'Assess this photo.' },
+							{ type: 'image_url', image_url: { url: dataUrl } }
+						]
+					}
+				],
+				response_format: { type: 'json_schema', json_schema: SCHEMA },
+				max_tokens: 100,
+				temperature: 0
+			} as never
+		);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timeout = new Promise<never>((_, reject) => {
 			timer = setTimeout(() => reject(new Error('Moderation timed out')), TIMEOUT_MS);

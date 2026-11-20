@@ -93,10 +93,7 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 
 	let outcome: { status: BenchStatus; reason: string | null };
 	try {
-		const [mainVerdict, thumbVerdict] = await Promise.all([
-			deps.moderator.moderate(main.bytes),
-			deps.moderator.moderate(thumb.bytes)
-		]);
+		const [mainVerdict, thumbVerdict] = await Promise.all([deps.moderator.moderate(main.bytes), deps.moderator.moderate(thumb.bytes)]);
 		outcome = decide(combineVerdicts(mainVerdict, thumbVerdict));
 	} catch (error) {
 		console.error('Moderation failed', error);

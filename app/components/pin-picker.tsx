@@ -1,12 +1,18 @@
 import { useEffect, useRef } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { Map as MlMap, Marker } from "maplibre-gl";
+import type { Marker, Map as MlMap } from "maplibre-gl";
 import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
 
 type Position = { lat: number; lng: number };
 
 /** A small map with one draggable pin. Tap the map or drag the pin to choose a location. */
-export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinChange: (pin: Position) => void }) {
+export function PinPicker({
+  pin,
+  onPinChange,
+}: {
+  pin: Position | null;
+  onPinChange: (pin: Position) => void;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
   const libRef = useRef<typeof import("maplibre-gl") | null>(null);
@@ -21,7 +27,12 @@ export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinCha
     const lib = libRef.current;
     if (!map || !lib) return;
     if (!markerRef.current) {
-      const marker = new lib.Marker({ draggable: true, color: "var(--primary)" }).setLngLat([at.lng, at.lat]).addTo(map);
+      const marker = new lib.Marker({
+        draggable: true,
+        color: "var(--primary)",
+      })
+        .setLngLat([at.lng, at.lat])
+        .addTo(map);
       marker.on("dragend", () => {
         const moved = marker.getLngLat();
         onPinChangeRef.current({ lat: moved.lat, lng: moved.lng });
@@ -30,9 +41,13 @@ export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinCha
     } else {
       markerRef.current.setLngLat([at.lng, at.lat]);
     }
-    map.easeTo({ center: [at.lng, at.lat], zoom: Math.max(map.getZoom(), 15.5) });
+    map.easeTo({
+      center: [at.lng, at.lat],
+      zoom: Math.max(map.getZoom(), 15.5),
+    });
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the map is created once; later pin changes are handled by the effect below.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -49,7 +64,12 @@ export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinCha
       });
       mapRef.current = map;
       collapseAttribution(map);
-      map.on("click", (event) => onPinChangeRef.current({ lat: event.lngLat.lat, lng: event.lngLat.lng }));
+      map.on("click", (event) =>
+        onPinChangeRef.current({
+          lat: event.lngLat.lat,
+          lng: event.lngLat.lng,
+        }),
+      );
       if (pinRef.current) place(pinRef.current);
     })();
     return () => {
@@ -58,17 +78,15 @@ export function PinPicker({ pin, onPinChange }: { pin: Position | null; onPinCha
       mapRef.current = null;
       markerRef.current = null;
     };
-    // The map is created once; later pin changes are handled by the effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run only when the coordinates change, not when the pin object or place() is recreated.
   useEffect(() => {
     if (pin) place(pin);
     else {
       markerRef.current?.remove();
       markerRef.current = null;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin?.lat, pin?.lng]);
 
   return <div ref={containerRef} className="size-full" />;
