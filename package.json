@@ -10,6 +10,7 @@
     "preview": "npm run build && vite preview",
     "cf-typegen": "wrangler types",
     "postinstall": "wrangler types",
+    "prepare": "git config core.hooksPath .githooks",
     "test": "vitest run",
     "check": "biome check",
     "check:fix": "biome check --write",

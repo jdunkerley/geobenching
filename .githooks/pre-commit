@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs before every commit: Biome on the staged files, then a gitleaks scan of the staged changes.
+# Enabled by `npm install` (the "prepare" script sets core.hooksPath to .githooks).
+set -e
+
+npx --no-install biome check --staged --no-errors-on-unmatched
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+	echo "pre-commit: gitleaks is not installed, so the secret scan cannot run." >&2
+	echo "Install it with: winget install Gitleaks.Gitleaks (then open a new terminal)" >&2
+	exit 1
+fi
+
+gitleaks git --pre-commit --staged --redact --no-banner

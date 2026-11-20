@@ -23,7 +23,8 @@ The Workers AI binding is remote-only, so `npm run dev` needs a Cloudflare login
 
 - `npm run check` runs Biome (formatting, lint rules, import order). `npm run check:fix` applies the safe fixes.
 - `npm run secrets` scans the git history with [gitleaks](https://github.com/gitleaks/gitleaks), which must be installed first (`winget install Gitleaks.Gitleaks`).
-- GitHub Actions (`.github/workflows/ci.yml`) runs Biome, the type check and gitleaks on every pull request and push to `main`.
+- A pre-commit hook (`.githooks/pre-commit`) runs Biome on the staged files and gitleaks on the staged changes. `npm install` enables it; it refuses the commit if gitleaks is not installed.
+- GitHub Actions (`.github/workflows/ci.yml`) runs Biome, the type check and gitleaks on every push to any branch.
 
 ## Deploy
 
