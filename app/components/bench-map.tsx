@@ -113,8 +113,11 @@ export function BenchMap({
           loaded &&
           loaded.count < MAX_FEATURES &&
           contains(loaded.box, visibleBox(bounds))
-        )
+        ) {
+          // Back inside the loaded area: a request started for a view we have left must not replace its benches.
+          inflight?.abort();
           return;
+        }
         const box = paddedBox(bounds);
         inflight?.abort();
         const controller = new AbortController();

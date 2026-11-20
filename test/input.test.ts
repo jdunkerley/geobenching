@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSameOrigin, parseBbox, parseNumber } from '../app/.server/input';
+import { isSameOrigin, parseBbox, parseNumber, readBodyCapped } from '../app/.server/input';
 
 describe('parseNumber', () => {
 	it('rejects missing, empty, whitespace, non-numeric and infinite values', () => {
@@ -56,5 +56,29 @@ describe('parseBbox', () => {
 		expect(parseBbox('-181,0,1,1')).toBeNull();
 		expect(parseBbox('0,0,181,1')).toBeNull();
 		expect(parseBbox('0,5,1,5')).toBeNull();
+	});
+});
+
+describe('readBodyCapped', () => {
+	const stream = (chunks: number[]) =>
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const size of chunks) controller.enqueue(new Uint8Array(size).fill(7));
+				controller.close();
+			}
+		});
+
+	it('returns the whole body when it fits, including exactly at the cap', async () => {
+		const body = await readBodyCapped(stream([40, 60]), 100);
+		expect(body?.length).toBe(100);
+		expect(body?.every((b) => b === 7)).toBe(true);
+	});
+
+	it('returns null as soon as the body passes the cap, with no Content-Length to rely on', async () => {
+		expect(await readBodyCapped(stream([40, 60, 1]), 100)).toBeNull();
+	});
+
+	it('treats a missing body as empty', async () => {
+		expect((await readBodyCapped(null, 100))?.length).toBe(0);
 	});
 });

@@ -57,6 +57,11 @@ export function sanitiseJpeg(input: Uint8Array, maxDimension: number): SanitiseR
 
 		if (marker === 0xda) {
 			if (!sawFrame) return fail('Corrupt JPEG structure');
+			// Scan header: component count (1 to 4), two bytes per component, then three more bytes.
+			const components = input[pos + 4];
+			if (components < 1 || components > 4 || length !== 6 + 2 * components) return fail('Corrupt JPEG structure');
+			// A scan must be followed by at least one byte of image data.
+			if (end + 1 >= input.length || (input[end] === 0xff && input[end + 1] !== 0x00)) return fail('JPEG has no image data');
 			sawScan = true;
 			let p = end;
 			for (;;) {

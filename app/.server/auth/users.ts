@@ -15,13 +15,14 @@ export async function upsertGoogleUser(
 	if (existing) return { user: toUser(existing), created: false };
 
 	const name = defaultName.trim().slice(0, 40) || 'Bencher';
-	const banned = await db
-		.prepare('SELECT 1 AS hit FROM banned_subjects WHERE subject_key = ?')
-		.bind(await subjectKeyFor(googleSub))
-		.first();
+	// The ban lookup is part of the insert, so a ban landing at the same moment cannot be missed.
+	// OR IGNORE covers two sign-ins racing to create the same account.
 	await db
-		.prepare('INSERT INTO users (id, google_sub, display_name, banned, created_at) VALUES (?, ?, ?, ?, ?)')
-		.bind(crypto.randomUUID(), googleSub, name, banned ? 1 : 0, now)
+		.prepare(
+			`INSERT OR IGNORE INTO users (id, google_sub, display_name, banned, created_at)
+			 VALUES (?1, ?2, ?3, EXISTS (SELECT 1 FROM banned_subjects WHERE subject_key = ?4), ?5)`
+		)
+		.bind(crypto.randomUUID(), googleSub, name, await subjectKeyFor(googleSub), now)
 		.run();
 	const created = await db.prepare(select).bind(googleSub).first<Row>();
 	if (!created) throw new Error('User row missing after insert');

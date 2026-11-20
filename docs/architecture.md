@@ -1,6 +1,6 @@
 # GeoBenching: architecture
 
-Last updated: 2026-11-19, at the end of the v1 build on branch `build-v1`.
+Last updated: 2026-11-20, after the first deploy and the council review of pull request 1.
 
 This describes the system as built. The original design is in `superpowers/specs/2026-11-19-geobenching-design.md`; the reasons behind the choices are in `decision-log.md`.
 
@@ -65,12 +65,12 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `auth/cookies.ts` | The session cookie and the two short-lived OAuth cookies |
 | `context.ts` | Request-scoped values: the current user and the CSP nonce |
 | `guard.ts` | `bindings`, `currentUser`, `requireUser`, `requireAdmin`, `requireSignedIn`, `requireSameOrigin` |
-| `input.ts` | Pure parsing: numbers, bounding boxes, the same-origin comparison |
+| `input.ts` | Pure parsing: numbers, bounding boxes, the same-origin comparison, the capped body reader |
 | `jpeg.ts` | JPEG sanitiser: validates structure, keeps only an allowlist of segments, drops all metadata |
 | `photos.ts` | Put, get and delete objects in R2 |
 | `benches.ts` | All bench SQL, including the bounding-box query |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
-| `ratelimit.ts` | 20 uploads per subject per 24 hours, counted in the `uploads` table |
+| `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
 | `moderation/` | `decide` (verdict to status), `combineVerdicts`, `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |
@@ -171,11 +171,11 @@ sequenceDiagram
   B->>W: POST /api/benches (main, thumb, lat, lng, note)
   W->>W: same-origin, signed in, sizes, coordinates, note length
   W->>W: sanitise both JPEGs
-  W->>D: check upload limit
+  W->>D: reserve an upload slot (atomic)
   W->>R: store both objects
-  W->>D: insert bench as pending, record the upload
+  W->>D: insert bench as pending, if the owner is not suspended
   W->>A: moderate main and thumb
-  W->>D: set status from the stricter verdict
+  W->>D: set status from the stricter verdict, unless someone decided meanwhile
   W-->>B: published, pending or rejected
 ```
 
@@ -183,10 +183,12 @@ sequenceDiagram
 |---|---|
 | unsafe (either image) | `rejected`; photos deleted |
 | not a bench, or people or number plates visible | stays `pending`; goes to the admin queue |
-| moderation errors or times out | stays `pending` |
+| a check errors or times out, and neither image came back unsafe | stays `pending` |
 | otherwise | `published` |
 
 The bench is inserted as `pending` and only an explicit clean verdict publishes it, so any failure leaves it unpublished.
+
+The check can take up to a minute, and the bench is already in the admin queue during that time. Its result is only written if the bench is still undecided: a rejection, ban or deletion made meanwhile stands. The one exception is an unsafe verdict, which always rejects. A failed upload (storage error, suspended owner) gives its slot back.
 
 ### Browsing
 
@@ -210,21 +212,21 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 | Photo access | `/photos` looks the bench up by key. Published: public, cached for a year. Pending: owner or admin only, never cached. Rejected or unknown: 404 |
 | Public data | Photo, location (rounded to about 1 metre), note, display name, month and year. Never user ids or exact times |
 | Content Security Policy | Scripts limited to the site plus a per-request nonce; images and connections limited to the site and the tile host. Applied in production builds |
-| Abuse | 20 uploads a day per person; size caps; suspended users cannot upload or report; the fake moderator cannot be enabled in a production build |
+| Abuse | 20 uploads a day per person, reserved atomically so parallel requests cannot exceed it; the request body is capped at 2 MB as it is read, with or without a `Content-Length`; suspended users cannot upload or report; the fake moderator cannot be enabled in a production build |
 | Failure order | Destructive operations change the database first and storage second, so a failure can leave an unreachable R2 object but never a live record pointing at a deleted photo |
 
 ## Testing
 
-- `npm test` runs 112 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- `npm test` runs 132 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
 - Route modules have no automated tests of their own; they only parse input and call the tested server modules.
 
 ## Known limits
 
-- **Sign-in has never run against Google.** No OAuth client existed during the build.
-- **The real moderator has never been called.** The model name and the way the image is passed are as documented but untried. If the model ignored the image it would still return an answer, so the trial in the README must pass before the site is shared.
+- **Moderation is slow and only lightly tried.** On the live model a photo with a face and a non-bench photo were both judged correctly, but full-size photos took 40 to 65 seconds. The limit is 60 seconds, so some clean uploads will time out and be held for review. No real bench has yet been published end to end.
+- **Sign-in has had one real round trip**, by the owner, on the deployed site.
 - **CPU time on the free plan is unmeasured.** An upload parses a multipart body, sanitises two images and base64-encodes them.
-- **Nothing is deployed.** The database id in `wrangler.jsonc` is a placeholder.
+- **The automatic deploy has not run yet.** The site was deployed by hand; the first push to `main` is the deploy job's first run.
 - A published photo stays in the browser cache of anyone who has already seen it, for up to a year, after it is taken down.
 - A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
 - Notes and display names are not moderated automatically.

@@ -1,9 +1,9 @@
-import { insertBench, setBenchStatus } from './benches';
+import { applyModeration, getBench, insertBench, setBenchStatus } from './benches';
 import { sanitiseJpeg } from './jpeg';
 import { combineVerdicts, decide } from './moderation/decide';
 import { deletePhotos, putPhoto } from './photos';
-import { checkUploadLimit, recordUpload } from './ratelimit';
-import type { BenchStatus, Moderator, User } from './types';
+import { releaseUpload, reserveUpload } from './ratelimit';
+import type { BenchStatus, Moderator, User, Verdict } from './types';
 
 export const LIMITS = {
 	mainBytes: 1_500_000,
@@ -30,7 +30,9 @@ export interface UploadInput {
 
 export type UploadResult =
 	| { kind: 'created'; benchId: string; status: BenchStatus; message: string }
-	| { kind: 'error'; httpStatus: 400 | 429 | 500; message: string; resetAt?: number };
+	| { kind: 'error'; httpStatus: 400 | 403 | 429 | 500; message: string; resetAt?: number };
+
+const NOT_SAVED: UploadResult = { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
 
 const roundCoordinate = (degrees: number) => Math.round(degrees * 100_000) / 100_000;
 
@@ -57,57 +59,92 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	const thumb = sanitiseJpeg(input.thumb, LIMITS.thumbEdge);
 	if (!thumb.ok) return bad(`The thumbnail could not be used: ${thumb.error}.`);
 
-	const limit = await checkUploadLimit(deps.db, user.id, now);
-	if (!limit.ok) {
-		return { kind: 'error', httpStatus: 429, message: 'You have reached the daily upload limit.', resetAt: limit.resetAt };
+	// The slot is taken before any storage or AI work, so parallel uploads cannot exceed the limit.
+	// If it cannot be taken (limit reached, or the write failed) nothing else happens.
+	let slot: Awaited<ReturnType<typeof reserveUpload>>;
+	try {
+		slot = await reserveUpload(deps.db, user.id, now);
+	} catch (error) {
+		console.error('Could not reserve an upload slot', error);
+		return NOT_SAVED;
 	}
+	if (!slot.ok) {
+		return { kind: 'error', httpStatus: 429, message: 'You have reached the daily upload limit.', resetAt: slot.resetAt };
+	}
+	const slotId = slot.id;
 
 	// 5 decimal places is about 1 m: enough to find the bench, without publishing device precision.
 	const lat = roundCoordinate(input.lat);
 	const lng = roundCoordinate(input.lng);
 	const benchId = crypto.randomUUID();
 	const photoKey = crypto.randomUUID();
+
+	/** Undoes a failed upload: the photos go and the slot is given back, so only uploads that created a bench count. */
+	const abandon = async (result: UploadResult): Promise<UploadResult> => {
+		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
+		await releaseUpload(deps.db, slotId).catch((cleanupError) => console.error('Could not release upload slot', cleanupError));
+		return result;
+	};
+
 	try {
 		await putPhoto(deps.bucket, photoKey, 'main', main.bytes);
 		await putPhoto(deps.bucket, photoKey, 'thumb', thumb.bytes);
 	} catch (error) {
 		console.error('Could not save photos', error);
-		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
-		return { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
+		return abandon(NOT_SAVED);
 	}
 
 	try {
-		await insertBench(deps.db, { id: benchId, userId: user.id, lat, lng, note, photoKey, now });
+		const inserted = await insertBench(deps.db, { id: benchId, userId: user.id, lat, lng, note, photoKey, now });
+		if (!inserted) return abandon({ kind: 'error', httpStatus: 403, message: 'Your account cannot add benches.' });
 	} catch (error) {
 		console.error('Could not insert bench', error);
-		await deletePhotos(deps.bucket, photoKey).catch((cleanupError) => console.error('Could not delete photos', cleanupError));
-		return { kind: 'error', httpStatus: 500, message: 'The photo could not be saved. Please try again.' };
+		return abandon(NOT_SAVED);
 	}
 
-	// Counted once the row exists, so held and rejected uploads use a slot but failed ones do not.
-	try {
-		await recordUpload(deps.db, user.id, now);
-	} catch (error) {
-		console.error('Could not record upload', error);
-	}
+	const outcome = await moderate(deps.moderator, main.bytes, thumb.bytes);
 
-	let outcome: { status: BenchStatus; reason: string | null };
-	try {
-		const [mainVerdict, thumbVerdict] = await Promise.all([deps.moderator.moderate(main.bytes), deps.moderator.moderate(thumb.bytes)]);
-		outcome = decide(combineVerdicts(mainVerdict, thumbVerdict));
-	} catch (error) {
-		console.error('Moderation failed', error);
-		outcome = { status: 'pending', reason: 'The automated check was unavailable, so it is waiting for review.' };
-	}
-
-	await setBenchStatus(deps.db, benchId, outcome.status, outcome.reason);
 	if (outcome.status === 'rejected') {
+		// An unsafe verdict always wins, even over a decision made while the check was running.
+		await setBenchStatus(deps.db, benchId, 'rejected', outcome.reason);
 		try {
 			await deletePhotos(deps.bucket, photoKey);
 		} catch (error) {
 			console.error('Could not delete rejected photos', error);
 		}
+		return { kind: 'created', benchId, status: 'rejected', message: outcome.reason ?? MESSAGES.rejected };
 	}
 
-	return { kind: 'created', benchId, status: outcome.status, message: outcome.reason ?? MESSAGES[outcome.status] };
+	if (await applyModeration(deps.db, benchId, outcome.status, outcome.reason)) {
+		return { kind: 'created', benchId, status: outcome.status, message: outcome.reason ?? MESSAGES[outcome.status] };
+	}
+
+	// Someone decided while the check was running (an admin, a ban, or the owner deleted it): their decision stands.
+	const current = await getBench(deps.db, benchId);
+	const status = current?.status ?? 'rejected';
+	return { kind: 'created', benchId, status, message: MESSAGES[status] };
+}
+
+/**
+ * Checks both images. Any unsafe verdict rejects, even if the other check failed. Otherwise a failed check
+ * holds the bench for review, and only two clean verdicts publish it.
+ */
+async function moderate(
+	moderator: Moderator,
+	main: Uint8Array,
+	thumb: Uint8Array
+): Promise<{ status: BenchStatus; reason: string | null }> {
+	const settled = await Promise.allSettled([moderator.moderate(main), moderator.moderate(thumb)]);
+	const verdicts: Verdict[] = [];
+	for (const result of settled) {
+		if (result.status === 'fulfilled') verdicts.push(result.value);
+		else console.error('Moderation failed', result.reason);
+	}
+	const unsafe = verdicts.find((v) => v.unsafe);
+	if (unsafe) return decide(unsafe);
+	const [first, second] = verdicts;
+	if (!first || !second) {
+		return { status: 'pending', reason: 'The automated check was unavailable, so it is waiting for review.' };
+	}
+	return decide(combineVerdicts(first, second));
 }

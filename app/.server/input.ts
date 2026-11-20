@@ -21,6 +21,34 @@ export function isSameOrigin(originHeader: string | null, requestUrl: string): b
 	}
 }
 
+/**
+ * Reads a request body, giving up as soon as it passes maxBytes. Returns null when it is too large.
+ * The cap is enforced on the bytes actually received, so it holds whether or not Content-Length was sent.
+ */
+export async function readBodyCapped(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
+	if (!body) return new Uint8Array(new ArrayBuffer(0));
+	const reader = body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.length;
+		if (total > maxBytes) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(new ArrayBuffer(total));
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.length;
+	}
+	return bytes;
+}
+
 export function parseBbox(raw: string | null): Bbox | null {
 	if (raw === null) return null;
 	const parts = raw.split(',').map(parseNumber);

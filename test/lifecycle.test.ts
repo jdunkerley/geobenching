@@ -186,4 +186,39 @@ describe('lifecycle', () => {
 		expect((await getBench(env.DB, other.id))!.status).not.toBe('rejected');
 		expect(await getPhoto(env.PHOTOS, other.photoKey, 'main')).not.toBeNull();
 	});
+
+	it('bans the recreated account when the user deletes and signs in again mid-ban', async () => {
+		const sub = `g-${crypto.randomUUID()}`;
+		const { user } = await upsertGoogleUser(env.DB, sub, 'Ada');
+		let recreatedId = '';
+		// The account is swapped for a fresh one after the ban has read it but before its writes run.
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						await deleteAccount(env.DB, env.PHOTOS, user.id);
+						recreatedId = (await upsertGoogleUser(env.DB, sub, 'Ada')).user.id;
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		await banUser(db, env.PHOTOS, user.id);
+		expect(recreatedId).not.toBe(user.id);
+		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(recreatedId).first<{ banned: number }>();
+		expect(row!.banned).toBe(1);
+		expect((await upsertGoogleUser(env.DB, sub, 'Ada')).user.banned).toBe(true);
+	});
+
+	it('keeps the reports of a bench that was not pending when approve ran', async () => {
+		const owner = await makeUser();
+		const reporter = await makeUser();
+		const bench = await upload(owner);
+		expect(await reportBench(env.DB, bench.id, reporter, 'Not a bench')).toBe('reported');
+		await approveBench(env.DB, bench.id);
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM reports WHERE bench_id = ?').bind(bench.id).first<{ n: number }>();
+		expect(left!.n).toBe(1);
+	});
 });

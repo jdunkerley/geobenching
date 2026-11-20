@@ -80,6 +80,24 @@ These came from the per-task reviews. In each case the plan's code was changed.
 | 53 | The live moderation trial, with photos that must be refused, is a hard gate before sharing the site | If the model ignored the image it would still answer, probably "fine", for every photo | Launch waits on the trial |
 | 54 | Smaller hardening: clearer failure when sign-in is not configured, cancelled sign-in returns to the map, malformed uploads get a 400, the ban is applied in one database batch, an extra CSP directive, the same-origin check has tests | Review findings | None |
 
+## 5. Decisions made after the council review of pull request 1
+
+Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These are the changes made in response.
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 55 | The automated check's result is written only if the bench is still undecided | The check takes up to a minute; a rejection or ban made meanwhile was being overwritten, which could publish a bench whose photos were already deleted | None |
+| 56 | An unsafe verdict always rejects, even over an approval made during the check, and even if the other image's check failed | Safety verdicts should never be lost to a race or a timeout | An admin who approved an in-flight photo is overruled by the model |
+| 57 | An upload slot is reserved in one database statement before any storage or AI work, and given back if the upload fails | Parallel requests could all pass the limit check and use up the AI allowance | A failed release leaves one slot used for up to 24 hours |
+| 58 | A bench can only be inserted while its owner is not suspended; bans target the Google account, not the row id; account creation checks the ban list in the same statement | Uploads already in flight, or an account deleted and recreated mid-ban, could slip past a ban | None |
+| 59 | The 2 MB upload cap is enforced on the bytes actually read | A request without `Content-Length` skipped the cap | None |
+| 60 | Expired upload-limit rows are pruned for everyone on each upload, not only for the uploader | A deleted user's hash could otherwise stay past the promised 24 hours | Rows of a site with no uploads at all stay until the next upload |
+| 61 | The sanitiser checks the scan header and requires image data after it | A JPEG with an empty scan passed and would show as a broken image | None |
+| 62 | Approving clears old reports and publishes in one transaction | A report filed just after approval could be erased | None |
+| 63 | The deploy job gives the Cloudflare token only to the two wrangler steps, and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
+
+Left as designed: a library photo with no location data still takes its pin from the device's current position, shown with a "From your device" badge for the user to confirm.
+
 Review findings that were looked at and left for later are listed, with reasons, in the final review. The main ones: route files have no tests of their own, old sessions are not pruned, and the map's 2,000-bench cap has no defined order.
 
 ## Outstanding: needs you
@@ -88,7 +106,7 @@ Review findings that were looked at and left for later are listed, with reasons,
 2. **Moderation trial.** Cloudflare account id, an API token, and sample photos including ones that should be refused.
 3. **Deploy.** Create the D1 database and R2 bucket, set secrets, deploy, and add the production redirect address to the OAuth client.
 4. **Phone test.** Camera, location, a real upload, and the console checks listed in the README.
-5. **Merge and push.** The build is 27 commits on `build-v1`, not pushed and not merged into `main`.
+5. **Merge.** The build is pull request 1, `build-v1` into `main`. Merging it triggers the first automatic deploy.
 
 ## Open questions for you
 

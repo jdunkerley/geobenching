@@ -1,11 +1,12 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { getBench } from '../app/.server/benches';
+import { banUser, rejectBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
-import { UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyOfUser } from '../app/.server/subject';
-import type { Moderator } from '../app/.server/types';
+import type { Moderator, Verdict } from '../app/.server/types';
 import { createBench, type UploadInput } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
@@ -17,7 +18,7 @@ const input = (over: Partial<UploadInput> = {}): UploadInput => ({
 	note: '  Lovely spot  ',
 	...over
 });
-const deps = (moderator = new FakeModerator(CLEAN)) => ({ db: env.DB, bucket: env.PHOTOS, moderator });
+const deps = (moderator: Moderator = new FakeModerator(CLEAN)) => ({ db: env.DB, bucket: env.PHOTOS, moderator });
 
 /** Runs fn with console.error silenced, for tests that deliberately trigger a logged failure. */
 const quietly = async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -53,6 +54,38 @@ const recordingBucket = (overrides: { delete?: R2Bucket['delete'] } = {}) => {
 	} as unknown as R2Bucket;
 	return { bucket, puts, deletes };
 };
+
+/** How many upload slots the user currently holds. */
+const slotsOf = async (userId: string) => {
+	const key = (await subjectKeyOfUser(env.DB, userId))!;
+	return (await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>())!.n;
+};
+
+const onlyBenchOf = async (userId: string) =>
+	(await env.DB.prepare('SELECT id, photo_key FROM benches WHERE user_id = ?').bind(userId).first<{ id: string; photo_key: string }>())!;
+
+/** A moderator that runs `during` while the check is "in flight", then answers with `verdict`. */
+const slowModerator = (during: () => Promise<void>, verdict: Verdict = CLEAN): Moderator => {
+	let ran = false;
+	return {
+		async moderate() {
+			if (!ran) {
+				ran = true;
+				await during();
+			}
+			return verdict;
+		}
+	};
+};
+
+/** Answers the main photo and the thumbnail differently; the main photo is the wider of the two. */
+const splitModerator = (main: Verdict | Error, thumb: Verdict | Error): Moderator => ({
+	async moderate(jpeg: Uint8Array) {
+		const answer = jpegWidth(jpeg) > 400 ? main : thumb;
+		if (answer instanceof Error) throw answer;
+		return answer;
+	}
+});
 
 describe('createBench', () => {
 	it('publishes a clean photo and stores sanitised images', async () => {
@@ -134,12 +167,14 @@ describe('createBench', () => {
 			prepare: (sql: string) => {
 				if (sql.includes('INSERT INTO benches')) throw new Error('D1 down');
 				return env.DB.prepare(sql);
-			}
+			},
+			batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements)
 		} as unknown as D1Database;
 		const result = await quietly(() => createBench({ db, bucket, moderator: new FakeModerator(CLEAN) }, user, input()));
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
 		expect(puts.length).toBe(2);
 		for (const key of puts) expect(deletes).toContain(key);
+		expect(await slotsOf(user.id)).toBe(0);
 		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
 		expect(count!.n).toBe(0);
 	});
@@ -227,5 +262,113 @@ describe('createBench', () => {
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
 		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
 		expect(count!.n).toBe(0);
+	});
+
+	it('keeps an admin rejection made while the check was still running', async () => {
+		const user = await makeUser();
+		const moderator = slowModerator(async () => {
+			await rejectBench(env.DB, env.PHOTOS, (await onlyBenchOf(user.id)).id);
+		});
+		const result = await createBench(deps(moderator), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('rejected');
+		expect((await getBench(env.DB, result.benchId))!.status).toBe('rejected');
+	});
+
+	it('keeps a ban made while the check was still running', async () => {
+		const user = await makeUser();
+		const moderator = slowModerator(() => banUser(env.DB, env.PHOTOS, user.id));
+		const result = await createBench(deps(moderator), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('rejected');
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench.status).toBe('rejected');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
+	});
+
+	it('still rejects an unsafe photo that was approved while the check was running', async () => {
+		const user = await makeUser();
+		const moderator = slowModerator(
+			async () => {
+				await env.DB.prepare("UPDATE benches SET status = 'published' WHERE user_id = ?").bind(user.id).run();
+			},
+			{ ...CLEAN, unsafe: true }
+		);
+		const result = await createBench(deps(moderator), user, input());
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('rejected');
+		expect((await getBench(env.DB, result.benchId))!.status).toBe('rejected');
+	});
+
+	it('reports the outcome as rejected when the owner deleted the bench during the check', async () => {
+		const user = await makeUser();
+		const moderator = slowModerator(async () => {
+			await env.DB.prepare('DELETE FROM benches WHERE user_id = ?').bind(user.id).run();
+		});
+		const result = await createBench(deps(moderator), user, input());
+		expect(result).toMatchObject({ kind: 'created', status: 'rejected' });
+	});
+
+	it('rejects when one image is unsafe even though the other check failed', async () => {
+		for (const moderator of [
+			splitModerator(new Error('timed out'), { ...CLEAN, unsafe: true }),
+			splitModerator({ ...CLEAN, unsafe: true }, new Error('timed out'))
+		]) {
+			const user = await makeUser();
+			const result = await quietly(() => createBench(deps(moderator), user, input()));
+			if (result.kind !== 'created') throw new Error(result.message);
+			expect(result.status).toBe('rejected');
+			const bench = (await getBench(env.DB, result.benchId))!;
+			expect(bench.status).toBe('rejected');
+			expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
+		}
+	});
+
+	it('holds for review when one check failed and the other was clean', async () => {
+		const user = await makeUser();
+		const result = await quietly(() => createBench(deps(splitModerator(CLEAN, new Error('timed out'))), user, input()));
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('pending');
+		expect((await getBench(env.DB, result.benchId))!.moderationReason).toMatch(/unavailable/);
+	});
+
+	it('refuses a suspended account even when the caller holds a stale user object', async () => {
+		const user = await makeUser();
+		await env.DB.prepare('UPDATE users SET banned = 1 WHERE id = ?').bind(user.id).run();
+		const { bucket, puts, deletes } = recordingBucket();
+		const moderator = new FakeModerator(CLEAN);
+		const result = await createBench({ db: env.DB, bucket, moderator }, user, input());
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 403 });
+		expect(moderator.calls).toBe(0);
+		for (const key of puts) expect(deletes).toContain(key);
+		expect(await slotsOf(user.id)).toBe(0);
+		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
+		expect(count!.n).toBe(0);
+	});
+
+	it('lets only one of several parallel uploads take the last slot', async () => {
+		const user = await makeUser();
+		const now = Date.now();
+		for (let i = 0; i < UPLOADS_PER_DAY - 1; i++) await reserveUpload(env.DB, user.id, now - 1000 + i);
+		const moderators = Array.from({ length: 5 }, () => new FakeModerator(CLEAN));
+		const results = await Promise.all(moderators.map((moderator) => createBench(deps(moderator), user, input())));
+		expect(results.filter((r) => r.kind === 'created').length).toBe(1);
+		expect(results.filter((r) => r.kind === 'error' && r.httpStatus === 429).length).toBe(4);
+		expect(moderators.reduce((n, m) => n + m.calls, 0)).toBe(2);
+		expect(await slotsOf(user.id)).toBe(UPLOADS_PER_DAY);
+	});
+
+	it('stores nothing and checks nothing when the slot cannot be reserved', async () => {
+		const user = await makeUser();
+		const { bucket, puts } = recordingBucket();
+		const db = {
+			prepare: (sql: string) => env.DB.prepare(sql),
+			batch: () => Promise.reject(new Error('D1 down'))
+		} as unknown as D1Database;
+		const moderator = new FakeModerator(CLEAN);
+		const result = await quietly(() => createBench({ db, bucket, moderator }, user, input()));
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
+		expect(puts.length).toBe(0);
+		expect(moderator.calls).toBe(0);
 	});
 });

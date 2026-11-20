@@ -1,6 +1,6 @@
 import { listPublishedInBox } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
-import { parseBbox, parseNumber } from "~/.server/input";
+import { parseBbox, parseNumber, readBodyCapped } from "~/.server/input";
 import { getModerator } from "~/.server/moderation";
 import { createBench, LIMITS } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
@@ -38,12 +38,18 @@ export async function action({ request, context }: Route.ActionArgs) {
   const user = requireUser(context);
   const env = bindings();
 
-  // Refuse an oversized body before buffering it. Without the header, the per-file limits below still apply.
+  // Refuse a declared oversized body at once, then cap the bytes actually read: the header may be absent or wrong.
   const length = Number(request.headers.get("content-length"));
   if (length > MAX_BODY_BYTES) return bad("The upload is too large.");
+  const body = await readBodyCapped(request.body, MAX_BODY_BYTES);
+  if (!body) return bad("The upload is too large.");
   let form: FormData;
   try {
-    form = await request.formData();
+    form = await new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+      body,
+    }).formData();
   } catch {
     return bad("The upload could not be read.");
   }

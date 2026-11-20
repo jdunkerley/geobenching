@@ -34,7 +34,8 @@ export function PinPicker({
         .setLngLat([at.lng, at.lat])
         .addTo(map);
       marker.on("dragend", () => {
-        const moved = marker.getLngLat();
+        // wrap() brings a pin dropped on a repeated copy of the world back into -180 to 180.
+        const moved = marker.getLngLat().wrap();
         onPinChangeRef.current({ lat: moved.lat, lng: moved.lng });
       });
       markerRef.current = marker;
@@ -64,12 +65,10 @@ export function PinPicker({
       });
       mapRef.current = map;
       collapseAttribution(map);
-      map.on("click", (event) =>
-        onPinChangeRef.current({
-          lat: event.lngLat.lat,
-          lng: event.lngLat.lng,
-        }),
-      );
+      map.on("click", (event) => {
+        const at = event.lngLat.wrap();
+        onPinChangeRef.current({ lat: at.lat, lng: at.lng });
+      });
       if (pinRef.current) place(pinRef.current);
     })();
     return () => {

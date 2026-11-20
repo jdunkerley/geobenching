@@ -53,18 +53,36 @@ const toBench = (r: Row): Bench => ({
 	createdAt: r.created_at
 });
 
-export async function insertBench(db: D1Database, b: NewBench): Promise<void> {
-	await db
+/**
+ * Inserts a pending bench, but only while its owner exists and is not suspended. The check is part of the
+ * insert, so an upload that was already in flight when the owner was banned cannot add a bench afterwards.
+ */
+export async function insertBench(db: D1Database, b: NewBench): Promise<boolean> {
+	const insert = await db
 		.prepare(
 			`INSERT INTO benches (id, user_id, lat, lng, note, photo_key, status, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+			 SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7
+			 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?2 AND banned = 0)`
 		)
 		.bind(b.id, b.userId, b.lat, b.lng, b.note, b.photoKey, b.now)
 		.run();
+	return insert.meta.changes > 0;
 }
 
 export async function setBenchStatus(db: D1Database, id: string, status: BenchStatus, reason: string | null): Promise<void> {
 	await db.prepare('UPDATE benches SET status = ?, moderation_reason = ? WHERE id = ?').bind(status, reason, id).run();
+}
+
+/**
+ * Records the automated check's result, but only on a bench nobody has decided yet (still pending, no reason).
+ * Returns false when an admin, a ban or the owner got there first, so a slow check never overrides them.
+ */
+export async function applyModeration(db: D1Database, id: string, status: BenchStatus, reason: string | null): Promise<boolean> {
+	const update = await db
+		.prepare("UPDATE benches SET status = ?, moderation_reason = ? WHERE id = ? AND status = 'pending' AND moderation_reason IS NULL")
+		.bind(status, reason, id)
+		.run();
+	return update.meta.changes > 0;
 }
 
 export async function getBench(db: D1Database, id: string): Promise<Bench | null> {

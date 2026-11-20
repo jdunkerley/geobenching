@@ -4,7 +4,7 @@ import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench } from '../app/.server/benches';
 import { deleteAccount, removeBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
-import { checkUploadLimit, recordUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { checkUploadLimit, releaseUpload, reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyFor, subjectKeyOfUser } from '../app/.server/subject';
 import type { User } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
@@ -42,18 +42,18 @@ describe('upload limit', () => {
 		const start = 1_000_000_000;
 		for (let i = 0; i < UPLOADS_PER_DAY; i++) {
 			expect(await checkUploadLimit(env.DB, user.id, start + i)).toEqual({ ok: true });
-			await recordUpload(env.DB, user.id, start + i);
+			await reserveUpload(env.DB, user.id, start + i);
 		}
 		expect(await checkUploadLimit(env.DB, user.id, start + 100)).toEqual({ ok: false, resetAt: start + DAY });
 		expect(await checkUploadLimit(env.DB, user.id, start + DAY)).toEqual({ ok: true });
 	});
 
-	it('prunes rows older than 24 hours when recording', async () => {
+	it('prunes rows older than 24 hours when reserving', async () => {
 		const user = await makeUser();
 		const key = (await subjectKeyOfUser(env.DB, user.id))!;
 		const start = 2_000_000_000;
-		await recordUpload(env.DB, user.id, start);
-		await recordUpload(env.DB, user.id, start + DAY + 1);
+		await reserveUpload(env.DB, user.id, start);
+		await reserveUpload(env.DB, user.id, start + DAY + 1);
 		const rows = await env.DB.prepare('SELECT created_at FROM uploads WHERE subject_key = ?').bind(key).all<{ created_at: number }>();
 		expect(rows.results.map((r) => r.created_at)).toEqual([start + DAY + 1]);
 	});
@@ -70,7 +70,7 @@ describe('upload limit', () => {
 		const sub = `g-${crypto.randomUUID()}`;
 		const { user } = await upsertGoogleUser(env.DB, sub, 'Ada');
 		const now = Date.now();
-		for (let i = 0; i < UPLOADS_PER_DAY; i++) await recordUpload(env.DB, user.id, now - 1000 + i);
+		for (let i = 0; i < UPLOADS_PER_DAY; i++) await reserveUpload(env.DB, user.id, now - 1000 + i);
 		await deleteAccount(env.DB, env.PHOTOS, user.id);
 
 		const again = await upsertGoogleUser(env.DB, sub, 'Ada');
@@ -83,7 +83,37 @@ describe('upload limit', () => {
 		const busy = await makeUser();
 		const other = await makeUser();
 		const now = Date.now();
-		for (let i = 0; i < UPLOADS_PER_DAY; i++) await recordUpload(env.DB, busy.id, now + i);
+		for (let i = 0; i < UPLOADS_PER_DAY; i++) await reserveUpload(env.DB, busy.id, now + i);
 		expect(await checkUploadLimit(env.DB, other.id, now + 100)).toEqual({ ok: true });
+	});
+
+	it('prunes expired rows of other subjects too, so no hash outlives the window', async () => {
+		const gone = await makeUser();
+		const active = await makeUser();
+		const goneKey = (await subjectKeyOfUser(env.DB, gone.id))!;
+		const now = Date.now();
+		await env.DB.prepare('INSERT INTO uploads (id, subject_key, created_at) VALUES (?, ?, ?)')
+			.bind(crypto.randomUUID(), goneKey, now - DAY - 1)
+			.run();
+		await reserveUpload(env.DB, active.id, now);
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(goneKey).first<{ n: number }>();
+		expect(left!.n).toBe(0);
+	});
+
+	it('reserves at most the daily limit and reports when the next slot frees up', async () => {
+		const user = await makeUser();
+		const now = Date.now();
+		for (let i = 0; i < UPLOADS_PER_DAY; i++) expect((await reserveUpload(env.DB, user.id, now + i)).ok).toBe(true);
+		expect(await reserveUpload(env.DB, user.id, now + 100)).toEqual({ ok: false, resetAt: now + DAY });
+	});
+
+	it('gives a slot back when it is released', async () => {
+		const user = await makeUser();
+		const slot = await reserveUpload(env.DB, user.id, Date.now());
+		if (!slot.ok) throw new Error('expected a slot');
+		await releaseUpload(env.DB, slot.id);
+		const key = (await subjectKeyOfUser(env.DB, user.id))!;
+		const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>();
+		expect(left!.n).toBe(0);
 	});
 });
