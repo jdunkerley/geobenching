@@ -302,4 +302,25 @@ describe('lifecycle', () => {
 		expect(seen.size).toBe(2);
 		expect(await queueRevision(env.DB, 'no-such-bench')).toBe('');
 	});
+
+	it('gives a new revision to a later takedown even when every reporter has since deleted their account', async () => {
+		const owner = await makeUser();
+		const bench = await upload(owner);
+		const takenDownWithNoReportsLeft = async () => {
+			const reporters = [await makeUser(), await makeUser()];
+			for (const reporter of reporters) await reportBench(env.DB, bench.id, reporter, 'x');
+			expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+			for (const reporter of reporters) await deleteAccount(env.DB, env.PHOTOS, reporter.id);
+			return queueRevision(env.DB, bench.id);
+		};
+
+		const first = await takenDownWithNoReportsLeft();
+		expect(await approveBench(env.DB, bench.id, first)).toBe(true);
+		const second = await takenDownWithNoReportsLeft();
+
+		// Same reason, no reports either time: only the takedown token tells the two stays apart.
+		expect(second).not.toBe(first);
+		expect(await approveBench(env.DB, bench.id, first)).toBe(false);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+	});
 });

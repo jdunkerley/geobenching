@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Marker, Map as MlMap } from "maplibre-gl";
 import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
@@ -9,9 +9,12 @@ type Position = { lat: number; lng: number };
 export function PinPicker({
   pin,
   onPinChange,
+  disabled = false,
 }: {
   pin: Position | null;
   onPinChange: (pin: Position) => void;
+  /** While true the pin cannot be moved, for example during an upload that has already read it. */
+  disabled?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -19,8 +22,11 @@ export function PinPicker({
   const markerRef = useRef<Marker | null>(null);
   const onPinChangeRef = useRef(onPinChange);
   const pinRef = useRef(pin);
+  const disabledRef = useRef(disabled);
   onPinChangeRef.current = onPinChange;
   pinRef.current = pin;
+  disabledRef.current = disabled;
+  const [failed, setFailed] = useState(false);
 
   function place(at: Position) {
     const map = mapRef.current;
@@ -28,7 +34,7 @@ export function PinPicker({
     if (!map || !lib) return;
     if (!markerRef.current) {
       const marker = new lib.Marker({
-        draggable: true,
+        draggable: !disabledRef.current,
         color: "var(--primary)",
       })
         .setLngLat([at.lng, at.lat])
@@ -52,20 +58,29 @@ export function PinPicker({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const lib = await loadMapLibre();
-      if (cancelled || !containerRef.current) return;
-      libRef.current = lib;
       const start = pinRef.current;
-      const map = new lib.Map({
-        container: containerRef.current,
-        style: STYLE_URL,
-        center: start ? [start.lng, start.lat] : [-2, 54],
-        zoom: start ? 15.5 : 5,
-        attributionControl: { compact: true },
-      });
+      let lib: typeof import("maplibre-gl");
+      let map: MlMap;
+      try {
+        lib = await loadMapLibre();
+        if (cancelled || !containerRef.current) return;
+        // Throws when the browser cannot provide WebGL, before any map error handler exists.
+        map = new lib.Map({
+          container: containerRef.current,
+          style: STYLE_URL,
+          center: start ? [start.lng, start.lat] : [-2, 54],
+          zoom: start ? 15.5 : 5,
+          attributionControl: { compact: true },
+        });
+      } catch {
+        if (!cancelled) setFailed(true);
+        return;
+      }
+      libRef.current = lib;
       mapRef.current = map;
       collapseAttribution(map);
       map.on("click", (event) => {
+        if (disabledRef.current) return;
         const at = event.lngLat.wrap();
         onPinChangeRef.current({ lat: at.lat, lng: at.lng });
       });
@@ -88,5 +103,16 @@ export function PinPicker({
     }
   }, [pin?.lat, pin?.lng]);
 
+  useEffect(() => {
+    markerRef.current?.setDraggable(!disabled);
+  }, [disabled]);
+
+  if (failed) {
+    return (
+      <p className="flex size-full items-center justify-center p-4 text-center text-muted-foreground text-sm">
+        The map could not be shown in this browser.
+      </p>
+    );
+  }
   return <div ref={containerRef} className="size-full" />;
 }

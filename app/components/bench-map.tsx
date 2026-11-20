@@ -59,6 +59,7 @@ export function BenchMap({
   onSelectRef.current = onSelect;
   selectedIdRef.current = selectedId;
   const [baseMapFailed, setBaseMapFailed] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,17 +67,24 @@ export function BenchMap({
     let inflight: AbortController | undefined;
 
     (async () => {
-      const lib = await loadMapLibre();
-      if (cancelled || !containerRef.current) return;
-
       const centre = initialCentreRef.current;
-      const m = new lib.Map({
-        container: containerRef.current,
-        style: STYLE_URL,
-        center: centre ? [centre.lng, centre.lat] : [-2, 54],
-        zoom: centre ? 16 : 5,
-        attributionControl: { compact: true },
-      });
+      let lib: typeof import("maplibre-gl");
+      let m: MlMap;
+      try {
+        lib = await loadMapLibre();
+        if (cancelled || !containerRef.current) return;
+        // Throws when the browser cannot provide WebGL, before any map error handler exists.
+        m = new lib.Map({
+          container: containerRef.current,
+          style: STYLE_URL,
+          center: centre ? [centre.lng, centre.lat] : [-2, 54],
+          zoom: centre ? 16 : 5,
+          attributionControl: { compact: true },
+        });
+      } catch {
+        if (!cancelled) setMapFailed(true);
+        return;
+      }
       map = m;
       mapRef.current = m;
       collapseAttribution(m);
@@ -269,6 +277,11 @@ export function BenchMap({
 
   return (
     <>
+      {mapFailed && (
+        <p className="absolute inset-x-3 top-20 z-10 mx-auto max-w-md rounded-xl border bg-background px-3 py-2 text-center text-sm shadow-md">
+          The map could not be shown in this browser.
+        </p>
+      )}
       {baseMapFailed && (
         <p className="absolute inset-x-3 top-20 z-10 mx-auto max-w-md rounded-xl border bg-background px-3 py-2 text-center text-sm shadow-md">
           The base map is unavailable right now. Benches are still shown.

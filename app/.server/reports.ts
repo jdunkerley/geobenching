@@ -31,7 +31,7 @@ export async function reportBench(
 		// An admin's report is the takedown route for a published bench: it goes back to the queue at once.
 		db
 			.prepare(
-				`UPDATE benches SET status = 'pending', moderation_reason = ?1
+				`UPDATE benches SET status = 'pending', moderation_reason = ?1, queue_token = ?3
 				 WHERE id = ?2 AND status = 'published'
 				   AND EXISTS (SELECT 1 FROM reports WHERE id = ?3)
 				   AND (?4 = 1 OR (SELECT COUNT(*) FROM reports WHERE bench_id = ?2) >= ?5)`
@@ -45,11 +45,11 @@ export async function reportBench(
 }
 
 /**
- * Identifies one stay in the review queue: the reason it is held plus how many reports it has and when the
- * newest arrived. Every route back into the queue changes at least one of these, so an approval made from a
- * page loaded during an earlier stay no longer matches. Written for a `benches` row aliased as `b`.
+ * Identifies one stay in the review queue: a token that is renewed on every takedown, the reason it is held,
+ * how many reports it has and when the newest arrived. An approval made from a page loaded during an earlier
+ * stay, or before new reports arrived, no longer matches. Written for a `benches` row aliased as `b`.
  */
-export const QUEUE_REVISION = `COALESCE(b.moderation_reason, '') || '|' ||
+export const QUEUE_REVISION = `COALESCE(b.queue_token, '') || '|' || COALESCE(b.moderation_reason, '') || '|' ||
 	(SELECT COUNT(*) FROM reports r WHERE r.bench_id = b.id) || '|' ||
 	COALESCE((SELECT MAX(r.created_at) FROM reports r WHERE r.bench_id = b.id), 0)`;
 
@@ -74,24 +74,25 @@ export interface QueueItem {
 }
 
 export async function listQueue(db: D1Database): Promise<QueueItem[]> {
-	const benches = await db
-		.prepare(
+	type Card = {
+		id: string;
+		photo_key: string;
+		note: string | null;
+		moderation_reason: string | null;
+		user_id: string;
+		display_name: string;
+		revision: string;
+	};
+	type Reason = { bench_id: string; reason: string };
+	// One transaction, so each card's revision and the report reasons shown with it describe the same moment.
+	const [benches, reports] = (await db.batch([
+		db.prepare(
 			`SELECT b.id, b.photo_key, b.note, b.moderation_reason, b.user_id, u.display_name, ${QUEUE_REVISION} AS revision
 			 FROM benches b JOIN users u ON u.id = b.user_id
 			 WHERE b.status = 'pending' ORDER BY b.created_at ASC`
-		)
-		.all<{
-			id: string;
-			photo_key: string;
-			note: string | null;
-			moderation_reason: string | null;
-			user_id: string;
-			display_name: string;
-			revision: string;
-		}>();
-	const reports = await db
-		.prepare(`SELECT r.bench_id, r.reason FROM reports r JOIN benches b ON b.id = r.bench_id WHERE b.status = 'pending'`)
-		.all<{ bench_id: string; reason: string }>();
+		),
+		db.prepare(`SELECT r.bench_id, r.reason FROM reports r JOIN benches b ON b.id = r.bench_id WHERE b.status = 'pending'`)
+	])) as [D1Result<Card>, D1Result<Reason>];
 	return benches.results.map((b) => ({
 		id: b.id,
 		revision: b.revision,

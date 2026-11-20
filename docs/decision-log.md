@@ -97,6 +97,7 @@ Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These
 | 63 | The deploy job gives the Cloudflare token only to the two wrangler steps, and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
 | 64 | Round 2: the ban resolves the bench, its owner and the Google account in one query and tells the admin if there was nobody to ban; account deletion lists photos and deletes in one transaction; a report and its takedown are one transaction | Three remaining races between a slow request and a deletion, an upload or an approval | None |
 | 65 | Round 3: Approve carries a revision of what the admin saw and fails with "reload" if the bench has since changed; waiting deploys all keep their place in the queue | An old queue tab could republish a bench and hide new reports; a burst of pushes could drop the newest deploy | An admin with a stale page has to reload before approving |
+| 66 | After round 4: each takedown gives the bench a fresh token that Approve must match (migration `0003`); the queue is read in one transaction; the pin is locked while an upload is in progress; a browser that cannot draw the map gets a message | The four Minor findings left open by the final review round | None |
 
 Left as designed: a library photo with no location data still takes its pin from the device's current position, shown with a "From your device" badge for the user to confirm.
 

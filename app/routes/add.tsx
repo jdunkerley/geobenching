@@ -305,6 +305,7 @@ export default function Add() {
           <div className="h-56 overflow-hidden rounded-xl border">
             <PinPicker
               pin={pin}
+              disabled={busy}
               onPinChange={(next) => {
                 placedByHand.current = true;
                 setPin(next);
