@@ -45,4 +45,26 @@ describe('request checks', () => {
 		);
 		expect(garbage instanceof Response && (await garbage.json())).toEqual({ message: 'The upload could not be read.' });
 	});
+
+	it('refuses a declared oversized body without reading its stream', async () => {
+		let pulled = false;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					pulled = true;
+					controller.enqueue(new Uint8Array(100));
+					controller.close();
+				}
+			},
+			{ highWaterMark: 0 }
+		);
+		const request = new Request('https://a.test/x', {
+			method: 'POST',
+			body,
+			headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '100' }
+		});
+		const res = await readFormCapped(request, 10);
+		expect(res instanceof Response && (await res.json())).toEqual({ message: 'The upload is too large.' });
+		expect(pulled).toBe(false);
+	});
 });
