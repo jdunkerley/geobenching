@@ -67,7 +67,8 @@ const OUTCOMES: Record<
   limit: {
     icon: <HourglassIcon />,
     title: "Daily limit reached",
-    description: "You can add 20 benches a day.",
+    description:
+      "You can add 20 photos a day, counting bench photos and visit photos.",
     tone: "bg-muted text-muted-foreground",
   },
 };
@@ -176,7 +177,7 @@ export default function Add() {
         setOutcome({
           kind: "limit",
           detail: when
-            ? `You can add 20 benches a day. You can upload again after ${when}.`
+            ? `You can add 20 photos a day, counting bench photos and visit photos. You can upload again after ${when}.`
             : null,
         });
       } else {

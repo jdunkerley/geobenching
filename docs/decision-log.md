@@ -127,6 +127,7 @@ Spec: `superpowers/specs/2026-12-21-bench-visits-design.md`. Plan: `superpowers/
 | 77 | The queue's Reject only rejects a bench that is still `pending`, and deletes its photos only if it did; otherwise it changes nothing and asks the admin to reload | Since an admin can mark a bench `gone`, a Reject from an old page could otherwise overwrite that and delete the photos of a bench another admin had kept | An admin who rejects from an old page must reload |
 | 78 | The new resource routes delegate the whole request to framework-free handlers in `bench-api.ts`; the request checks live in `http.ts`, which `guard.ts` now uses too | The tests cannot load React Router, so this is how route guards (origin, sign-in, suspension, methods, body cap) get tested | Two layers where v1 routes had one |
 | 79 | The drawer lives in its own component and loads `GET /api/benches/:id` on open; actions update the marker in place through a handle on the map | The map keeps its loaded-area cache (decision 48), so without this a visit would not clear the faded marker until the view moved | A visitor's own map can briefly disagree with a fresh load for up to the area cache's minute |
+| 80 | `/me` sends the note and photo key of a visited bench only when the user may view that bench; otherwise the row says "No longer on the map" | A visit outlives the bench's publication, and a taken-down bench's note or photo must not leak through someone's visit list | None |
 
 
 ## Outstanding: needs you
