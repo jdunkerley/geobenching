@@ -232,3 +232,14 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
 - Notes and display names are not moderated automatically.
 - Local `npm run dev` needs `npx wrangler login`, because the Workers AI binding only exists remotely.
+
+## Protecting data
+
+- `main` is protected: changes arrive through pull requests, and the checks below must pass first.
+- **Tests** run the whole suite in the Workers runtime on every push, including the deletion, cascade and failure-injection tests.
+- **Migration safety** (`scripts/check-migrations.mjs`, `npm run check:migrations`):
+  - migrations already on `main` may not change, and new ones must sort after them;
+  - a new migration that drops, deletes, overwrites or renames must give a `-- data-safety: <reason>` comment;
+  - `main`'s migrations are applied to an empty SQLite database with foreign keys enforced, as D1 enforces them; `test/fixtures/seed.sql` is loaded; the new migrations are applied; every table, column and seeded row must survive. This catches the D1 trap where rebuilding a table cascades deletes into its child tables.
+  - When a migration adds a table or column, extend `test/fixtures/seed.sql` in a follow-up once that migration is on `main` (the seed must match `main`'s schema). The check fails if any table has no seed rows.
+- **Restore point.** Before the deploy job applies migrations to production, it records a D1 Time Travel bookmark and writes the one-line restore command into the job summary. If no bookmark can be read, nothing is migrated. Time Travel keeps 7 days of history on the free plan, 30 on paid.
