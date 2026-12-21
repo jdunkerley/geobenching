@@ -142,6 +142,17 @@ describe('bench counts and detail', () => {
 		expect(json).not.toMatch(/\d{13}/);
 	});
 
+	it("never shows an admin another visitor's pending photo", async () => {
+		const bench = await makeBench();
+		const admin = await makeUser({ role: 'admin' });
+		const tom = await makeUser({ displayName: 'Tom' });
+		const pendingKey = crypto.randomUUID();
+		await recordVisitWithPhoto(env.DB, bench.id, tom.id, pendingKey, DEC);
+		const detail = (await getBenchDetail(env.DB, bench.id, admin))!;
+		expect(detail.visits).toEqual([{ displayName: 'Tom', month: '2026-12', photoKey: null }]);
+		expect(JSON.stringify(detail)).not.toContain(pendingKey);
+	});
+
 	it("adds the caller's own visit and flag for a signed-in viewer", async () => {
 		const bench = await makeBench();
 		const tom = await makeUser();

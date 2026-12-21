@@ -107,7 +107,7 @@ Computed with subqueries in the bench queries. At this scale there are no counte
   | Admin remove | `photo_status = 'published'` |
 
   If the row no longer matches, nothing changes; admin actions return 409 and the admin is told to reload. R2 deletions delete only that `photo_key`'s objects.
-- **Admin, missing.** Benches with `missing` true appear in the review queue. Their revision is the bench's missing report ids in sorted order, joined; it is read in the same transaction as the queue evidence shown. Both actions run as one batch, require the bench to still be `published`, at or over the threshold, and with a matching revision, and otherwise return 409:
+- **Admin, missing.** Benches with `missing` true appear in the review queue. Their revision is the bench's missing report ids in sorted order, joined; it is read in the same transaction as the queue evidence shown. Each action runs in one transaction ("Mark as gone" as one batch, "Clear flag" as a single statement), requires the bench to still be `published`, at or over the threshold, and with a matching revision, and otherwise returns 409:
   - "Mark as gone": sets status to `gone` and deletes the bench's missing reports.
   - "Clear flag": deletes the bench's missing reports.
 - **Admin, visit photos.** The queue lists every visit photo with `photo_status = 'pending'`, both held ones (with a reason) and undecided ones (reason NULL, for example when the worker stopped before writing the verdict), as v1 lists undecided benches. Admins approve or reject them. Any published visit photo can be removed by an admin from the bench drawer, which for admins lists all visits with no cap and also opens for `gone` benches, and from reported benches in the queue.
