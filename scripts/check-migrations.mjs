@@ -12,11 +12,12 @@
 //    table that others reference with cascading keys; the replay below catches it.
 // 4. Data survives the upgrade: replay the base's migrations into an empty SQLite database with foreign keys
 //    enforced, each file in one transaction exactly as Wrangler sends it, loading each migration's seed
-//    (test/fixtures/seed/<migration>.sql, as it is on the base) after it. Snapshot every row. Then replay each
-//    new migration and, before loading its own seed, require every snapshot table, column and row to still
+//    (test/fixtures/seed/<migration>.sql, as it is on the base) after it. Then replay each
+//    new migration and, before loading its own seed, require every table, column and row from just before it to still
 //    be there. `-- data-safety-allow: <table>` or `<table>.<column>` in a new migration exempts exactly what
 //    it intends to remove; everything else is still checked, which is where cascades show up.
-// 5. Every table ends up with seed rows, so the next migration's check protects it too.
+// 5. Every seed on the branch loads cleanly (seeds may only INSERT), and every table ends up with seed
+//    rows, so the check keeps working after this branch merges.
 //
 // Recovery: after a D1 Time Travel restore, the bad migration is no longer recorded as applied and would run
 // again on the next deploy. The one accepted edit to an existing migration is replacing its whole body with
@@ -32,9 +33,10 @@ import { DatabaseSync } from 'node:sqlite';
 const MIGRATIONS = 'migrations';
 const SEEDS = 'test/fixtures/seed';
 const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
-const NEUTRALISED = /^--\s*data-safety:\s*neutralised after restore\s+\S+/im;
-const REASON = /^--\s*data-safety:\s*\S/m;
-const ALLOW = /^--\s*data-safety-allow:\s*(.+)$/gm;
+// Directive values must be on the same line as the directive ([ \t], not \s, which would cross lines).
+const NEUTRALISED = /^--[ \t]*data-safety:[ \t]*neutralised after restore[ \t]+\S+/im;
+const REASON = /^--[ \t]*data-safety:[ \t]*\S/m;
+const ALLOW = /^--[ \t]*data-safety-allow:[ \t]*(\S.*)$/gm;
 
 const failures = [];
 const fail = (message) => failures.push(message);
@@ -141,24 +143,29 @@ for (const file of newFiles) {
 	if (statements.some((s) => /^\s*(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(s))) {
 		fail(`${file}: do not manage transactions; D1 runs each migration file as one transaction.`);
 	}
-	if (/\bPRAGMA\s+(\w+\s*\.\s*)?foreign_keys\s*[=(]/i.test(code)) {
+	if (/\bPRAGMA\s+(\w+\s*\.\s*)?(q_)?foreign_keys\s*[=(]/i.test(code)) {
 		fail(
 			`${file}: do not set PRAGMA foreign_keys; it does nothing inside D1's transaction. Dropping a table that others reference with ON DELETE CASCADE deletes their rows even with defer_foreign_keys, so do not rebuild such a table; add columns instead.`
 		);
 	}
 	if (!REASON.test(comments)) {
+		// Foreign key actions (ON UPDATE CASCADE, ON DELETE SET NULL, ...) are declarations, not statements.
+		const actions = code.replace(/\bON\s+(UPDATE|DELETE)\s+(SET\s+NULL|SET\s+DEFAULT|CASCADE|RESTRICT|NO\s+ACTION)\b/gi, ' ');
 		for (const [pattern, label] of DESTRUCTIVE) {
-			if (pattern.test(code))
+			if (pattern.test(actions))
 				fail(`${file}: contains ${label}. If intended, explain why existing data is safe in a "-- data-safety: <reason>" comment.`);
 		}
 	}
 }
 
-// 4. Replay.
-const db = new DatabaseSync(':memory:');
-db.exec(
-	'PRAGMA foreign_keys = ON; CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);'
-);
+// 4 and 5. Replay.
+let db;
+function freshDb() {
+	db = new DatabaseSync(':memory:');
+	db.exec(
+		'PRAGMA foreign_keys = ON; CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);'
+	);
+}
 
 /** Runs one migration as Wrangler sends it (file + ledger INSERT) inside one transaction, as D1 does. */
 function apply(file, sql) {
@@ -180,8 +187,17 @@ function apply(file, sql) {
 	}
 	return true;
 }
+
+/** Loads a seed file. Seeds may only insert rows, so they cannot shrink what later checks protect. */
 function seed(file, sql) {
 	if (sql === null) return true;
+	const statements = scan(sql)
+		.code.split(';')
+		.filter((s) => s.trim());
+	if (statements.some((s) => !/^\s*INSERT\s+INTO\b/i.test(s))) {
+		fail(`${SEEDS}/${file}: seed files may only contain INSERT INTO statements.`);
+		return false;
+	}
 	try {
 		db.exec(sql);
 		return true;
@@ -191,6 +207,7 @@ function seed(file, sql) {
 	}
 }
 const workingSeed = (file) => (existsSync(`${SEEDS}/${file}`) ? readFileSync(`${SEEDS}/${file}`, 'utf8') : null);
+const isNoop = (sql) => /^\s*(SELECT\s+1\s*;\s*)+$/i.test(scan(sql).code);
 
 const quote = (name) => `"${name.replaceAll('"', '""')}"`;
 const tables = () =>
@@ -206,22 +223,9 @@ const columnsOf = (table) =>
 		.all()
 		.map((c) => c.name);
 const rowsOf = (table) => db.prepare(`SELECT * FROM ${quote(table)}`).all();
+const snapshot = () => new Map(tables().map((t) => [t, rowsOf(t)]));
 
-let ok = true;
-for (const file of baseFiles) {
-	if (!ok) break;
-	if (neutralised.has(file)) {
-		// Production replays the no-op after a restore, and that migration's schema (and so its seed) is gone.
-		ok = apply(file, neutralised.get(file));
-		continue;
-	}
-	// Seeds for migrations already on the base are read from the base, so a pull request cannot remove the
-	// rows that would show its own data loss. A seed the base does not have yet comes from this branch.
-	const path = `${SEEDS}/${file}`;
-	ok = apply(file, git('show', `${base}:${MIGRATIONS}/${file}`)) && seed(file, gitFile(path) ?? workingSeed(file));
-}
-
-/** Requires every snapshot table, column and row to still exist, apart from what the migrations allow. */
+/** Requires every snapshot table, column and row to still exist, apart from what the migration allows. */
 function verify(before, allowed, after) {
 	const present = new Set(tables());
 	for (const [table, rows] of before) {
@@ -255,41 +259,58 @@ function verify(before, allowed, after) {
 	}
 }
 
+// Pass A: does existing data survive? The base's migrations (or the no-op replacing a neutralised one, as
+// production will run it) are replayed with the base's seeds, so a pull request cannot remove the rows that
+// would show its own data loss. A seed the base does not have yet comes from this branch. Then each new
+// migration runs against a snapshot taken just before it, with only its own allowances, and is checked
+// before its seed loads, so neither another migration nor seed rows can hide what it removed.
+freshDb();
+let ok = true;
+for (const file of baseFiles) {
+	const sql = neutralised.get(file) ?? git('show', `${base}:${MIGRATIONS}/${file}`);
+	ok = apply(file, sql) && (isNoop(sql) || seed(file, gitFile(`${SEEDS}/${file}`) ?? workingSeed(file)));
+	if (!ok) break;
+}
 if (ok) {
-	const before = new Map(tables().map((t) => [t, rowsOf(t)]));
-	const allowed = new Set();
 	for (const file of newFiles) {
+		const before = snapshot();
+		const allowed = new Set();
 		for (const [, list] of scan(read(file)).comments.matchAll(ALLOW)) {
 			for (const item of list.split(/[\s,]+/)) if (item) allowed.add(item);
 		}
-	}
-
-	// Checked after each migration and before its seed, so seed rows cannot stand in for rows it deleted.
-	for (const file of newFiles) {
-		if (!apply(file, read(file))) {
-			ok = false;
-			break;
-		}
+		if (!apply(file, read(file))) break;
 		verify(before, allowed, file);
-		if (!seed(file, workingSeed(file))) {
-			ok = false;
-			break;
-		}
+		if (!seed(file, workingSeed(file))) break;
 	}
-	if (newFiles.length === 0) verify(before, allowed, 'the base migrations');
+	if (newFiles.length === 0) verify(snapshot(), new Set(), 'the base migrations');
+}
 
-	// 5. Every table has seed rows for the next check.
-	if (ok) {
-		for (const table of tables()) {
-			if (db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n === 0) {
-				fail(`Table ${table} has no seed rows. Add ${SEEDS}/<the migration that creates it>.sql in this pull request.`);
-			}
+// Pass B: will main still check cleanly after this merges? Replay every migration and seed exactly as this
+// branch has them, so a broken seed, or a seed left behind by a neutralised migration, fails here rather
+// than in every later pull request. Every table must end with seed rows, so the next check protects it.
+freshDb();
+ok = true;
+for (const file of headFiles) {
+	const sql = read(file);
+	if (isNoop(sql)) {
+		if (workingSeed(file) !== null) fail(`${SEEDS}/${file}: ${file} is a no-op, so remove its seed (move rows to an earlier seed).`);
+		ok = apply(file, sql);
+	} else {
+		ok = apply(file, sql) && seed(file, workingSeed(file));
+	}
+	if (!ok) break;
+}
+if (ok) {
+	for (const table of tables()) {
+		if (db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n === 0) {
+			fail(`Table ${table} has no seed rows. Add ${SEEDS}/<the migration that creates it>.sql in this pull request.`);
 		}
 	}
 }
 
-if (failures.length) {
-	console.error(`\nMigration safety check failed:\n${failures.map((f) => `  - ${f}`).join('\n')}`);
+const unique = [...new Set(failures)];
+if (unique.length) {
+	console.error(`\nMigration safety check failed:\n${unique.map((f) => `  - ${f}`).join('\n')}`);
 	process.exit(1);
 }
 console.log('Migration safety check passed: migrations are append-only and every seeded row survives.');
