@@ -73,7 +73,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `missing.ts` | Missing flags: the guarded flag, the queue revision, revision-guarded "Mark as gone" and "Clear flag", the flagged-bench queue |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
-| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads from Task 3 of the visits plan), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
+| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads in `visit-upload.ts`), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |

@@ -9,7 +9,7 @@ import { reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { subjectKeyOfUser } from '../app/.server/subject';
 import type { Moderator, User } from '../app/.server/types';
 import { submitVisit, type VisitDeps, type VisitPhoto } from '../app/.server/visit-upload';
-import { listHeldVisitPhotos } from '../app/.server/visits';
+import { listHeldVisitPhotos, markVisitPhotoPublished } from '../app/.server/visits';
 import {
 	buildJpeg,
 	makeBench,
@@ -39,6 +39,35 @@ const slotsOf = async (userId: string) => {
 	return (await env.DB.prepare('SELECT COUNT(*) AS n FROM uploads WHERE subject_key = ?').bind(key).first<{ n: number }>())!.n;
 };
 const REPLACED = 'This photo has since been replaced or removed.';
+
+/** The real D1, except that `before` runs to the end just before the first batch whose statements include `marker`. */
+function d1RacingBatch(marker: string, before: () => Promise<void>): D1Database {
+	let armed = false;
+	let raced = false;
+	return {
+		prepare: (sql: string) => {
+			if (sql.includes(marker)) armed = true;
+			return env.DB.prepare(sql);
+		},
+		batch: async (statements: D1PreparedStatement[]) => {
+			if (armed && !raced) {
+				raced = true;
+				await before();
+			}
+			return env.DB.batch(statements);
+		}
+	} as unknown as D1Database;
+}
+
+/** The real D1, except that preparing any SQL containing `marker` throws. */
+const d1FailingOn = (marker: string) =>
+	({
+		prepare: (sql: string) => {
+			if (sql.includes(marker)) throw new Error('D1 down');
+			return env.DB.prepare(sql);
+		},
+		batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements)
+	}) as unknown as D1Database;
 
 describe('submitVisit', () => {
 	it('records a visit without a photo and takes no upload slot', async () => {
@@ -160,6 +189,43 @@ describe('submitVisit', () => {
 		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ photo_key: null, photo_status: 'rejected' });
 	});
 
+	it('tells the visitor an unsafe photo was replaced when a clean replacement won during the check', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const seen: { replacement?: string | null } = {};
+		const moderator = slowModerator(
+			async () => {
+				await submitVisit(deps(), visitor, bench.id, photo());
+				seen.replacement = await keyOf(bench.id, visitor);
+			},
+			{ ...CLEAN, unsafe: true }
+		);
+		const { bucket, puts } = recordingBucket();
+		const result = await submitVisit(deps(moderator, { bucket }), visitor, bench.id, photo());
+		expect(result).toEqual({ kind: 'visited', photo: { status: 'rejected', message: REPLACED } });
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({
+			photo_key: seen.replacement,
+			photo_status: 'published',
+			moderation_reason: null
+		});
+		expect(await storedObjects(seen.replacement!)).toBe(2);
+		for (const key of photoKeysOf(puts)) expect(await storedObjects(key)).toBe(0);
+	});
+
+	it("keeps an admin's approval made during the check over a later hold verdict", async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const moderator = slowModerator(
+			async () => {
+				expect(await markVisitPhotoPublished(env.DB, (await keyOf(bench.id, visitor))!)).toBe(true);
+			},
+			{ ...CLEAN, isBench: false }
+		);
+		const result = await submitVisit(deps(moderator), visitor, bench.id, photo());
+		expect(result).toMatchObject({ kind: 'visited', photo: { status: 'published' } });
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ photo_status: 'published', moderation_reason: null });
+	});
+
 	it('refuses invalid photos before taking a slot or storing anything', async () => {
 		const bench = await makeBench();
 		const visitor = await makeUser();
@@ -216,15 +282,22 @@ describe('submitVisit', () => {
 		const bench = await makeBench();
 		const visitor = await makeUser();
 		await submitVisit(deps(), visitor, bench.id, photo());
+		await flagMissing(env.DB, bench.id, (await makeUser()).id);
 		const before = (await visitRow(bench.id, visitor.id))!;
 
 		const { bucket, puts } = recordingBucket();
+		// The visit batch fails part way through, after its upsert has run, so the whole transaction must roll back.
+		let visitWrite = false;
 		const db = {
 			prepare: (sql: string) => {
-				if (sql.includes('INSERT INTO visits')) throw new Error('D1 down');
+				if (sql.includes('INSERT INTO visits')) visitWrite = true;
 				return env.DB.prepare(sql);
 			},
-			batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements)
+			batch: (statements: D1PreparedStatement[]) => {
+				if (!visitWrite) return env.DB.batch(statements);
+				const [select, upsert, ...rest] = statements;
+				return env.DB.batch([select, upsert, env.DB.prepare('INSERT INTO no_such_table VALUES (1)'), ...rest]);
+			}
 		} as unknown as D1Database;
 		const result = await quietly(() => submitVisit(deps(undefined, { db, bucket }), visitor, bench.id, photo()));
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
@@ -232,7 +305,36 @@ describe('submitVisit', () => {
 		for (const key of photoKeysOf(puts)) expect(await storedObjects(key)).toBe(0);
 		expect(await visitRow(bench.id, visitor.id)).toEqual(before);
 		expect(await storedObjects(before.photo_key!)).toBe(2);
+		expect(await missingCount(bench.id)).toBe(1);
 		expect(await slotsOf(visitor.id)).toBe(1);
+	});
+
+	it('answers 500 and writes nothing when the upload slot cannot be reserved', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const { bucket, puts } = recordingBucket();
+		const moderator = new FakeModerator(CLEAN);
+		const result = await quietly(() =>
+			submitVisit(deps(moderator, { db: d1FailingOn('INSERT INTO uploads'), bucket }), visitor, bench.id, photo())
+		);
+		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
+		expect(puts.length).toBe(0);
+		expect(moderator.calls).toBe(0);
+		expect(await slotsOf(visitor.id)).toBe(0);
+		expect(await visitRow(bench.id, visitor.id)).toBeNull();
+	});
+
+	it('keeps an unsafe photo pending, with its objects, when the rejection cannot be written', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const db = d1FailingOn('UPDATE visits SET photo_key = NULL');
+		const result = await quietly(() =>
+			submitVisit(deps(new FakeModerator({ ...CLEAN, unsafe: true }), { db }), visitor, bench.id, photo())
+		);
+		expect(result).toMatchObject({ kind: 'visited', photo: { status: 'pending' } });
+		const row = (await visitRow(bench.id, visitor.id))!;
+		expect(row).toMatchObject({ photo_status: 'pending', moderation_reason: null });
+		expect(await storedObjects(row.photo_key!)).toBe(2);
 	});
 
 	it('keeps the visit, photo and slot when the verdict cannot be written; the photo waits for review', async () => {
@@ -300,6 +402,7 @@ describe('submitVisit', () => {
 		const suspended = await makeUser();
 		await env.DB.prepare('UPDATE users SET banned = 1 WHERE id = ?').bind(suspended.id).run();
 		await submitVisit(deps(), suspended, bench.id, null);
+		await submitVisit(deps(), suspended, bench.id, photo());
 		expect(await missingCount(bench.id)).toBe(2);
 		await submitVisit(deps(), await makeUser(), bench.id, photo());
 		expect(await missingCount(bench.id)).toBe(0);
@@ -331,6 +434,41 @@ describe('submitVisit', () => {
 		const all = [first, ...photoKeysOf(puts)];
 		expect(new Set(all).size).toBe(3);
 		for (const key of all) expect(await storedObjects(key)).toBe(key === winner ? 2 : 0);
+	});
+
+	it('reads the displaced key inside the write, so a replacement landing just before it is cleaned up', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		await submitVisit(deps(), visitor, bench.id, photo());
+		const first = (await keyOf(bench.id, visitor))!;
+
+		const { bucket, puts } = recordingBucket();
+		const db = d1RacingBatch('INSERT INTO visits', async () => {
+			await submitVisit(deps(undefined, { bucket }), visitor, bench.id, photo());
+		});
+		await submitVisit(deps(undefined, { db, bucket }), visitor, bench.id, photo());
+
+		const winner = (await keyOf(bench.id, visitor))!;
+		const all = [first, ...photoKeysOf(puts)];
+		expect(new Set(all).size).toBe(3);
+		for (const key of all) expect(await storedObjects(key)).toBe(key === winner ? 2 : 0);
+	});
+
+	it('leaves no objects behind when a replacement lands just before a removal is written', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		await submitVisit(deps(), visitor, bench.id, photo());
+		const first = (await keyOf(bench.id, visitor))!;
+
+		const { bucket, puts } = recordingBucket();
+		const db = d1RacingBatch('DELETE FROM visits', async () => {
+			await submitVisit(deps(undefined, { bucket }), visitor, bench.id, photo());
+		});
+		expect(await removeVisit(db, env.PHOTOS, bench.id, visitor.id)).toBe(true);
+
+		expect(await visitRow(bench.id, visitor.id)).toBeNull();
+		expect(photoKeysOf(puts).length).toBe(1);
+		for (const key of [first, ...photoKeysOf(puts)]) expect(await storedObjects(key)).toBe(0);
 	});
 
 	it('leaves no objects behind when a removal lands before a replacement is written', async () => {
@@ -385,5 +523,19 @@ describe('removeVisit', () => {
 		expect(await visitRow(bench.id, visitor.id)).toBeNull();
 		expect(await storedObjects(key)).toBe(0);
 		expect(await removeVisit(env.DB, env.PHOTOS, bench.id, visitor.id)).toBe(false);
+	});
+
+	it('keeps the photo objects when the database removal fails', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		await submitVisit(deps(), visitor, bench.id, photo());
+		const key = (await keyOf(bench.id, visitor))!;
+		const db = {
+			prepare: (sql: string) => env.DB.prepare(sql),
+			batch: () => Promise.reject(new Error('D1 down'))
+		} as unknown as D1Database;
+		await expect(removeVisit(db, env.PHOTOS, bench.id, visitor.id)).rejects.toThrow('D1 down');
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ photo_key: key });
+		expect(await storedObjects(key)).toBe(2);
 	});
 });
