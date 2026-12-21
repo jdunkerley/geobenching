@@ -62,16 +62,19 @@ export async function approveBench(db: D1Database, benchId: string, revision: st
 }
 
 /**
- * Rejects a bench still in the queue (pending), then deletes its photos. Returns false, having changed nothing,
- * when the bench has left the queue since the admin's page loaded (for example another admin approved it or marked
- * it gone), so a stale Reject never overwrites that decision or deletes the photos of a bench that is still shown.
+ * Rejects a bench still in the queue exactly as the admin saw it, then deletes its photos. `revision` comes from the
+ * queue page (see QUEUE_REVISION) and is compared in the same statement that rejects. Returns false, having changed
+ * nothing, when the bench has left the queue since the page loaded (another admin approved it or marked it gone), or
+ * left and came back with new reports, so a stale Reject never overwrites that decision or deletes the photos of a
+ * bench whose new queue entry nobody has reviewed yet.
  */
-export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: string): Promise<boolean> {
+export async function rejectBench(db: D1Database, bucket: R2Bucket, benchId: string, revision: string): Promise<boolean> {
 	const rejected = await db
 		.prepare(
-			"UPDATE benches SET status = 'rejected', moderation_reason = 'Rejected by a moderator.' WHERE id = ? AND status = 'pending' RETURNING photo_key"
+			`UPDATE benches AS b SET status = 'rejected', moderation_reason = 'Rejected by a moderator.'
+			 WHERE b.id = ?1 AND b.status = 'pending' AND (${QUEUE_REVISION}) = ?2 RETURNING photo_key`
 		)
-		.bind(benchId)
+		.bind(benchId, revision)
 		.first<{ photo_key: string }>();
 	if (!rejected) return false;
 	await tryDeletePhotos(bucket, rejected.photo_key);
@@ -108,6 +111,8 @@ async function banSubject(db: D1Database, bucket: R2Bucket, sub: string, heldPho
 		db
 			.prepare(`UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id IN ${owner}${guard(2)}`)
 			.bind(sub, ...extra),
+		// Read in the transaction that suspends the account, which can then add no more benches: this list is complete.
+		db.prepare(`SELECT photo_key FROM benches WHERE user_id IN ${owner}${guard(2)}`).bind(sub, ...extra),
 		// The user's own visits and flags go. Other people's visits to the user's benches stay; those benches are
 		// now rejected, so their visit photos are hidden by the access rules.
 		db.prepare(`SELECT photo_key FROM visits WHERE user_id IN ${owner} AND photo_key IS NOT NULL${guard(2)}`).bind(sub, ...extra),
@@ -117,12 +122,9 @@ async function banSubject(db: D1Database, bucket: R2Bucket, sub: string, heldPho
 	];
 	const results = await db.batch<{ ok?: number; photo_key?: string }>(statements);
 	if (results[0].results.length === 0) return false;
-	const visitPhotos = results[5].results as { photo_key: string }[];
-	// Read after the batch: a suspended account cannot add benches, so this list is complete.
-	const { results: benchPhotos } = await db
-		.prepare(`SELECT photo_key FROM benches WHERE user_id IN ${owner}`)
-		.bind(sub)
-		.all<{ photo_key: string }>();
+	// Both key lists come from the batch, so nothing after it can fail before the objects are deleted.
+	const benchPhotos = results[5].results as { photo_key: string }[];
+	const visitPhotos = results[6].results as { photo_key: string }[];
 	for (const { photo_key } of [...benchPhotos, ...visitPhotos]) await tryDeletePhotos(bucket, photo_key);
 	return true;
 }

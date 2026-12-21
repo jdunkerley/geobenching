@@ -78,7 +78,7 @@ describe('lifecycle', () => {
 
 	it('rejects a bench and deletes its photos', async () => {
 		const bench = await upload(await makeUser(), { ...CLEAN, isBench: false });
-		await rejectBench(env.DB, env.PHOTOS, bench.id);
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
 		expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
 		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
 		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).toBeNull();
@@ -89,7 +89,7 @@ describe('lifecycle', () => {
 		await flagMissing(env.DB, bench.id, (await makeUser()).id);
 		await flagMissing(env.DB, bench.id, (await makeUser()).id);
 		expect(await markGone(env.DB, bench.id, await missingRevision(env.DB, bench.id))).toBe(true);
-		expect(await rejectBench(env.DB, env.PHOTOS, bench.id)).toBe(false);
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id, await queueRevision(env.DB, bench.id))).toBe(false);
 		expect((await getBench(env.DB, bench.id))!.status).toBe('gone');
 		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).not.toBeNull();
 		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).not.toBeNull();
@@ -147,7 +147,7 @@ describe('lifecycle', () => {
 		const owner = await makeUser();
 		// Held by the check, so it is pending and the queue's Reject applies.
 		const rejected = await upload(owner, { ...CLEAN, isBench: false });
-		expect(await rejectBench(env.DB, env.PHOTOS, rejected.id)).toBe(true);
+		expect(await rejectBench(env.DB, env.PHOTOS, rejected.id, await queueRevision(env.DB, rejected.id))).toBe(true);
 		await approveBench(env.DB, rejected.id, await queueRevision(env.DB, rejected.id));
 		expect((await getBench(env.DB, rejected.id))!.status).toBe('rejected');
 
@@ -163,7 +163,7 @@ describe('lifecycle', () => {
 	it('keeps the database change when the photo delete fails', async () => {
 		await withQuietErrors(async () => {
 			const bench = await upload(await makeUser(), { ...CLEAN, isBench: false });
-			await rejectBench(env.DB, failingBucket(), bench.id);
+			expect(await rejectBench(env.DB, failingBucket(), bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
 			expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
 		});
 		await withQuietErrors(async () => {
@@ -335,5 +335,33 @@ describe('lifecycle', () => {
 		expect(second).not.toBe(first);
 		expect(await approveBench(env.DB, bench.id, first)).toBe(false);
 		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+	});
+	it('refuses a reject from a queue page loaded before the bench was approved and reported again', async () => {
+		const bench = await upload(await makeUser(), { ...CLEAN, isBench: false });
+		const seenByOldTab = await queueRevision(env.DB, bench.id);
+		expect(await approveBench(env.DB, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
+		await reportBench(env.DB, bench.id, await makeUser(), 'a');
+		await reportBench(env.DB, bench.id, await makeUser(), 'b');
+		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+
+		// The old card must not reject the new queue entry or delete its photos.
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id, seenByOldTab)).toBe(false);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).not.toBeNull();
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).not.toBeNull();
+
+		// A reloaded page carries the current revision and can reject.
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
+	});
+
+	it('rejects a bench an admin has taken down', async () => {
+		const bench = await upload(await makeUser());
+		await reportBench(env.DB, bench.id, await makeUser({ role: 'admin' }), 'Takedown');
+		expect((await getBench(env.DB, bench.id))!.status).toBe('pending');
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id, await queueRevision(env.DB, bench.id))).toBe(true);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('rejected');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).toBeNull();
 	});
 });

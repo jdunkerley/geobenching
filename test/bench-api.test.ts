@@ -78,11 +78,13 @@ describe('GET /api/benches/:id', () => {
 		expect(await json(res)).toMatchObject({ status: 'gone' });
 	});
 
-	it('answers only GET', async () => {
+	it('answers only GET and HEAD', async () => {
 		const bench = await makeBench();
+		const head = await handleBenchDetail(request('HEAD', url(bench.id), { origin: null }), bench.id, null, env.DB);
+		expect(head.status).toBe(200);
 		const res = await handleBenchDetail(request('POST', url(bench.id)), bench.id, null, env.DB);
 		expect(res.status).toBe(405);
-		expect(res.headers.get('allow')).toBe('GET');
+		expect(res.headers.get('allow')).toBe('GET, HEAD');
 	});
 });
 
@@ -171,6 +173,52 @@ describe('/api/benches/:id/visit', () => {
 		const res = await handleVisit(req, bench.id, user, deps());
 		expect(res.status).toBe(400);
 		expect(await res.json()).toEqual({ message: 'The upload is too large.' });
+	});
+
+	it('refuses a body that is not multipart and records nothing', async () => {
+		const bench = await makeBench();
+		const user = await makeUser();
+		const req = request('POST', url(bench.id, '/visit'), {
+			body: 'note=hello',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' }
+		});
+		const res = await handleVisit(req, bench.id, user, deps());
+		expect(res.status).toBe(415);
+		expect(await res.json()).toEqual({ message: 'Send the visit as multipart/form-data.' });
+		expect(await visitRow(bench.id, user.id)).toBeNull();
+	});
+
+	it('refuses an oversized photo with the canonical message and records nothing', async () => {
+		const bench = await makeBench();
+		const user = await makeUser();
+		const form = photoForm();
+		form.set('main', new File([new Uint8Array(1_500_001)], 'main.jpg', { type: 'image/jpeg' }));
+		const res = await handleVisit(request('POST', url(bench.id, '/visit'), { body: form }), bench.id, user, deps());
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ message: 'The photo is too large.' });
+		expect(await visitRow(bench.id, user.id)).toBeNull();
+	});
+
+	it('refuses a signed-out caller before looking at an oversized body', async () => {
+		const bench = await makeBench();
+		let pulled = false;
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					pulled = true;
+					controller.enqueue(new Uint8Array(3_000_000));
+					controller.close();
+				}
+			},
+			{ highWaterMark: 0 }
+		);
+		const req = request('POST', url(bench.id, '/visit'), {
+			body,
+			headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '3000000' }
+		});
+		const res = await handleVisit(req, bench.id, null, deps());
+		expect(res.status).toBe(401);
+		expect(pulled).toBe(false);
 	});
 
 	it('says 404 for a bench that is not published', async () => {
