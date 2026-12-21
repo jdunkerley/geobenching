@@ -194,8 +194,8 @@ function seed(file, sql) {
 	const statements = scan(sql)
 		.code.split(';')
 		.filter((s) => s.trim());
-	if (statements.some((s) => !/^\s*INSERT\s+INTO\b/i.test(s))) {
-		fail(`${SEEDS}/${file}: seed files may only contain INSERT INTO statements.`);
+	if (statements.some((s) => !/^\s*INSERT\s+INTO\b/i.test(s) || /\bDO\s+UPDATE\b/i.test(s))) {
+		fail(`${SEEDS}/${file}: seed files may only contain plain INSERT INTO statements (no upserts or OR REPLACE).`);
 		return false;
 	}
 	try {
@@ -219,7 +219,7 @@ const tables = () =>
 		.map((r) => r.name);
 const columnsOf = (table) =>
 	db
-		.prepare(`PRAGMA table_info(${quote(table)})`)
+		.prepare(`PRAGMA table_xinfo(${quote(table)})`)
 		.all()
 		.map((c) => c.name);
 const rowsOf = (table) => db.prepare(`SELECT * FROM ${quote(table)}`).all();
