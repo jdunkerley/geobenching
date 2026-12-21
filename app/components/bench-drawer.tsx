@@ -105,10 +105,19 @@ export function BenchDrawer({
   /** The bench the current opening is on, or null while the drawer is closed. */
   const openBench = useRef<string | null>(null);
   /**
-   * Counts changes made in an earlier opening that were shown in a later one (see show()). A load that started
-   * before such a change may have read the bench as it was, so its result is dropped.
+   * Numbers every request that can return a bench (detail loads and changes) in the order they start. A bench's
+   * data is only taken from a request newer than the one last taken for that bench, so a slow response never
+   * replaces what a later one showed.
    */
-  const lateChanges = useRef(0);
+  const requests = useRef(0);
+  /** By bench: the newest request whose data was taken. */
+  const applied = useRef(new Map<string, number>());
+  /** By bench: the newest request started. */
+  const started = useRef(new Map<string, number>());
+  /** By bench: the newest load started. */
+  const newestLoad = useRef(new Map<string, number>());
+  /** By bench: how many times data was taken, so a failed load can tell whether any arrived while it ran. */
+  const takenCount = useRef(new Map<string, number>());
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const removal = useFetcher<{ ok?: boolean; message?: string }>();
@@ -147,26 +156,32 @@ export function BenchDrawer({
     });
   }, [focusTarget]);
 
+  /** Numbers a request for a bench as it starts (see `requests`). */
+  const startRequest = useCallback((id: string) => {
+    requests.current += 1;
+    started.current.set(id, requests.current);
+    return requests.current;
+  }, []);
+
   /**
-   * Takes fresh data for a bench. The map always hears about it, so its marker stays right even if the user has
-   * since opened another bench. The drawer shows it during the opening that asked, and also when a request from an
-   * earlier opening finishes while the same bench is open again, so the reopened drawer does not keep offering a
-   * change the server has already made. Only the data carries over: that request's notices stay with its opening.
-   *
-   * `since` is lateChanges when a load started; a load overtaken by such a change is dropped, drawer and map alike.
+   * Takes a bench's data from request number `seq`, unless data from a newer request has already been taken;
+   * returns whether it was taken. The map hears about all data taken, so its marker stays right even if the user
+   * has since opened another bench. The drawer shows it whenever that bench is open, including when a request from
+   * an earlier opening finishes while the same bench is open again, so the reopened drawer does not keep offering
+   * a change the server has already made. Only the data carries over: that request's notices stay with its opening.
    */
   const show = useCallback(
-    (id: string, token: number, next: BenchDetail | null, since?: number) => {
-      if (opening.current === token) {
-        if (since !== undefined && since !== lateChanges.current) return;
-        setDetail(next);
-      } else if (openBench.current === id) {
-        lateChanges.current += 1;
+    (id: string, token: number, seq: number, next: BenchDetail | null) => {
+      if (seq <= (applied.current.get(id) ?? 0)) return false;
+      applied.current.set(id, seq);
+      takenCount.current.set(id, (takenCount.current.get(id) ?? 0) + 1);
+      if (openBench.current === id) {
         setDetail(next);
         setLoadFailed(false);
-        settleFocus();
+        if (opening.current !== token) settleFocus();
       }
       onChangedRef.current(id, next);
+      return true;
     },
     [settleFocus],
   );
@@ -181,36 +196,49 @@ export function BenchDrawer({
       token: number,
       signal?: AbortSignal,
     ): Promise<LoadResult> => {
-      const since = lateChanges.current;
+      const seq = startRequest(id);
+      newestLoad.current.set(id, seq);
       for (let attempt = 0; attempt < 2; attempt++) {
         const res = await fetch(`/api/benches/${encodeURIComponent(id)}`, {
           signal,
         }).catch(() => null);
         if (signal?.aborted) return "failed";
         if (res?.status === 404) {
-          show(id, token, null, since);
+          show(id, token, seq, null);
           return "not_found";
         }
         const next = res?.ok
           ? ((await res.json().catch(() => null)) as BenchDetail | null)
           : null;
         if (next) {
-          show(id, token, next, since);
+          show(id, token, seq, next);
           return "loaded";
         }
       }
       return "failed";
     },
-    [show],
+    [show, startRequest],
   );
 
-  /** Loads the open bench, saying so in the drawer when its details cannot be loaded. */
+  /**
+   * Loads a bench, saying so in the drawer when its details cannot be loaded: only while that bench is open, only
+   * for the newest load started for it, and only if no data for it was taken while this load ran.
+   */
   const reload = useCallback(
     async (id: string, token: number, signal?: AbortSignal) => {
-      if (opening.current === token) setLoadFailed(false);
-      const result = await load(id, token, signal);
-      if (opening.current === token && !signal?.aborted)
-        setLoadFailed(result === "failed");
+      if (openBench.current === id) setLoadFailed(false);
+      const taken = takenCount.current.get(id) ?? 0;
+      const result = load(id, token, signal);
+      // load() numbers itself before its first await.
+      const seq = newestLoad.current.get(id);
+      if (
+        (await result) === "failed" &&
+        !signal?.aborted &&
+        openBench.current === id &&
+        newestLoad.current.get(id) === seq &&
+        (takenCount.current.get(id) ?? 0) === taken
+      )
+        setLoadFailed(true);
     },
     [load],
   );
@@ -255,14 +283,20 @@ export function BenchDrawer({
     }
   }
 
-  /** Takes the bench returned with a saved change, or fetches it when the server could not read it back. */
+  /**
+   * Takes the bench returned with a saved change (request number `seq`). The bench is fetched afresh instead when
+   * the server could not read it back, when newer data has already been taken (so this response is older than what
+   * is shown), or when a newer request for the bench has started meanwhile, since it may have read the bench before
+   * this change.
+   */
   async function changed(
     id: string,
     token: number,
+    seq: number,
     next: BenchDetail | null | undefined,
   ) {
-    if (next) show(id, token, next);
-    else await reload(id, token);
+    const taken = next ? show(id, token, seq, next) : false;
+    if (!taken || (started.current.get(id) ?? 0) > seq) await reload(id, token);
   }
 
   function saveVisit(id: string, photo: File | null): Promise<SaveResult> {
@@ -274,6 +308,7 @@ export function BenchDrawer({
         form.set("main", main, "main.jpg");
         form.set("thumb", thumb, "thumb.jpg");
       }
+      const seq = startRequest(id);
       const res = await fetch(`/api/benches/${id}/visit`, {
         method: "POST",
         body: form,
@@ -297,7 +332,7 @@ export function BenchDrawer({
       }
       if (!res.ok) return { ok: false, message: body.message ?? TRY_AGAIN };
       // The visit is saved, whether or not the bench came back with it.
-      await changed(id, token, body.detail);
+      await changed(id, token, seq, body.detail);
       const message = body.photo?.message ?? "Thanks for visiting.";
       if (isCurrent(token)) setNotice(message);
       return { ok: true, message };
@@ -313,15 +348,16 @@ export function BenchDrawer({
   }
 
   // In these handlers the map is updated from a successful response even if the user has opened another bench
-  // meanwhile (load() and changed() always tell the map), and so is the drawer if the same bench is open again
-  // (see show()); only the drawer's notices are limited to the opening that made the request.
+  // meanwhile (load() and changed() tell the map, or fetch the bench afresh when a response is older than what was
+  // shown), and so is the drawer if the same bench is open again (see show()); only the drawer's notices are
+  // limited to the opening that made the request.
   async function removeVisit(id: string) {
     const token = opening.current;
     const message = await track(id, async () => {
       const res = await fetch(`/api/benches/${id}/visit`, {
         method: "DELETE",
       }).catch(() => null);
-      // reload() goes through load(), which always tells the map, and shows "Try again" if the bench cannot be read.
+      // reload() goes through load(), which tells the map, and shows "Try again" if the bench cannot be read.
       if (res?.ok) {
         await reload(id, token);
         return "Your visit has been removed.";
@@ -339,12 +375,13 @@ export function BenchDrawer({
   async function flagMissing(id: string) {
     const token = opening.current;
     const message = await track(id, async () => {
+      const seq = startRequest(id);
       const res = await fetch(`/api/benches/${id}/missing`, {
         method: "POST",
       }).catch(() => null);
       if (res?.ok) {
         const body = (await res.json().catch(() => ({}))) as VisitResponse;
-        await changed(id, token, body.detail);
+        await changed(id, token, seq, body.detail);
         return null;
       }
       const failure = await failureMessage(
