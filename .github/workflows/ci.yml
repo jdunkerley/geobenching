@@ -66,7 +66,9 @@ jobs:
 
   deploy:
     name: Migrate and deploy
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Set the repository variable DEPLOY_PAUSED to true to stop deploys, for example while restoring the
+    # database (see "Protecting data" in docs/architecture.md). Runs already started must be cancelled by hand.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_PAUSED != 'true'
     needs: [check, test, migrations, secrets]
     runs-on: ubuntu-latest
     # One deploy at a time, and every waiting run keeps its place. With the default queue a newer run
@@ -110,21 +112,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! pending=$(npx wrangler d1 migrations list geobenching --remote 2>&1); then
-            echo "::error::Could not list pending migrations. $pending"
+          # stdout is parsed; stderr is kept apart so warnings can neither break the parse nor fake a match.
+          if ! pending=$(npx wrangler d1 migrations list geobenching --remote 2>list.err); then
+            echo "::error::Could not list pending migrations. $(cat list.err)"
             exit 1
           fi
-          if grep -q "No migrations to apply" <<<"$pending"; then
+          # Wrangler 4 prints exactly one of these two lines. Anything else is unknown output: stop.
+          if grep -qx "✅ No migrations to apply!" <<<"$pending"; then
             echo "pending=false" >> "$GITHUB_OUTPUT"
             echo "No migrations pending, so no restore point is needed."
             exit 0
           fi
-          echo "pending=true" >> "$GITHUB_OUTPUT"
-          if ! info=$(npx wrangler d1 time-travel info geobenching --json 2>&1); then
-            echo "::error::Could not read a Time Travel bookmark, so migrations were not applied. $info"
+          if ! grep -qx "Migrations to be applied:" <<<"$pending"; then
+            echo "::error::Unrecognised output from wrangler d1 migrations list, so nothing was migrated: $pending"
             exit 1
           fi
-          bookmark=$(node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); if (!j.bookmark) process.exit(1); console.log(j.bookmark)' <<<"$info") || {
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+          if ! info=$(npx wrangler d1 time-travel info geobenching --json 2>info.err); then
+            echo "::error::Could not read a Time Travel bookmark, so migrations were not applied. $(cat info.err)"
+            exit 1
+          fi
+          bookmark=$(node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); if (typeof j.bookmark !== "string" || !j.bookmark.trim()) process.exit(1); console.log(j.bookmark)' <<<"$info") || {
             echo "::error::Could not read a Time Travel bookmark, so migrations were not applied. Output: $info"
             exit 1
           }

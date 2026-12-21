@@ -3,24 +3,25 @@
 //
 // 1. Append-only: migrations already on the base may not be edited, renamed or deleted, and new ones must
 //    sort after them. Names are NNNN_name.sql, so name order and Wrangler's numeric order agree.
-// 2. Shape: each file must end its last statement with a semicolon (Wrangler appends its own INSERT to the
-//    file) and must not open or close transactions (D1 runs each file as one transaction).
-// 3. No silent destruction: a new migration that drops, deletes, overwrites or renames must say why in a
-//    `-- data-safety: <reason>` comment. `PRAGMA foreign_keys = OFF` is refused outright: inside D1's
-//    transaction it does nothing. Note that DROP TABLE fires ON DELETE CASCADE even with
-//    `defer_foreign_keys`, so never rebuild a table that others reference with cascading keys; the replay
-//    below catches it.
+// 2. Shape: each file ends its last statement with a semicolon and leaves its row in d1_migrations when
+//    replayed (Wrangler appends its own INSERT to the file), and does not open or close transactions (D1
+//    runs each file as one transaction).
+// 3. No silent destruction: a new migration that drops, deletes, updates, replaces or renames must say why in
+//    a `-- data-safety: <reason>` comment. Setting `PRAGMA foreign_keys` is refused: inside D1's transaction
+//    it does nothing. DROP TABLE fires ON DELETE CASCADE even with `defer_foreign_keys`, so never rebuild a
+//    table that others reference with cascading keys; the replay below catches it.
 // 4. Data survives the upgrade: replay the base's migrations into an empty SQLite database with foreign keys
-//    enforced, each file wrapped in one transaction exactly as Wrangler sends it, loading each migration's
-//    seed (test/fixtures/seed/<migration>.sql) after it. Snapshot every row, replay the new migrations and
-//    their seeds the same way, then require every table, column and snapshot row to still be there.
-//    `-- data-safety-allow: <table>` or `<table>.<column>` in a new migration exempts what it intends to
-//    remove; everything else is still checked, which is where cascades show up.
+//    enforced, each file in one transaction exactly as Wrangler sends it, loading each migration's seed
+//    (test/fixtures/seed/<migration>.sql, as it is on the base) after it. Snapshot every row. Then replay each
+//    new migration and, before loading its own seed, require every snapshot table, column and row to still
+//    be there. `-- data-safety-allow: <table>` or `<table>.<column>` in a new migration exempts exactly what
+//    it intends to remove; everything else is still checked, which is where cascades show up.
 // 5. Every table ends up with seed rows, so the next migration's check protects it too.
 //
-// Recovery: after a D1 Time Travel restore, the bad migration is no longer recorded as applied and would
-// run again on the next deploy. Replace its body with a no-op and add `-- data-safety: neutralised after
-// restore <bookmark>`; that is the only edit to an existing migration this check accepts.
+// Recovery: after a D1 Time Travel restore, the bad migration is no longer recorded as applied and would run
+// again on the next deploy. The one accepted edit to an existing migration is replacing its whole body with
+// `SELECT 1;` plus a `-- data-safety: neutralised after restore <bookmark>` comment. The replay then uses that
+// no-op, as production will. See "Protecting data" in docs/architecture.md.
 //
 // Usage: node scripts/check-migrations.mjs [base-ref]   (default: origin/main)
 
@@ -31,13 +32,20 @@ import { DatabaseSync } from 'node:sqlite';
 const MIGRATIONS = 'migrations';
 const SEEDS = 'test/fixtures/seed';
 const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
-const NEUTRALISED = /^\s*--\s*data-safety:\s*neutralised after restore\b/im;
-const REASON = /^\s*--\s*data-safety:\s*\S/m;
-const ALLOW = /^\s*--\s*data-safety-allow:\s*(.+)$/gm;
+const NEUTRALISED = /^--\s*data-safety:\s*neutralised after restore\s+\S+/im;
+const REASON = /^--\s*data-safety:\s*\S/m;
+const ALLOW = /^--\s*data-safety-allow:\s*(.+)$/gm;
 
 const failures = [];
 const fail = (message) => failures.push(message);
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const gitFile = (path) => {
+	try {
+		return git('show', `${base}:${path}`);
+	} catch {
+		return null;
+	}
+};
 
 // A push event's "before" can be all zeros (new branch); fall back to the default base then.
 const requested = process.argv[2];
@@ -51,45 +59,61 @@ const newFiles = headFiles.filter((f) => !baseFiles.includes(f));
 const read = (file) => readFileSync(`${MIGRATIONS}/${file}`, 'utf8');
 console.log(`Base ${baseRef} at ${base.slice(0, 7)}: ${baseFiles.length} migrations. New: ${newFiles.join(', ') || 'none'}.`);
 
-/** Removes comments and string literals, and unquotes identifiers, so patterns see only SQL keywords and names. */
-function code(sql) {
-	let out = '';
+/**
+ * Splits SQL into code and comments. In the code, string literals become '' and quoted identifiers become
+ * q_<name>, so keyword patterns never match inside strings or names. Directives are only read from comments.
+ */
+function scan(sql) {
+	let code = '';
+	let comments = '';
 	for (let i = 0; i < sql.length; ) {
 		const c = sql[i];
 		const next = sql[i + 1];
 		if (c === '-' && next === '-') {
-			while (i < sql.length && sql[i] !== '\n') i++;
+			const end = sql.indexOf('\n', i);
+			comments += `${sql.slice(i, end === -1 ? sql.length : end)}\n`;
+			i = end === -1 ? sql.length : end;
 		} else if (c === '/' && next === '*') {
 			const end = sql.indexOf('*/', i + 2);
 			i = end === -1 ? sql.length : end + 2;
-			out += ' ';
+			code += ' ';
 		} else if (c === "'") {
 			i++;
 			while (i < sql.length && !(sql[i] === "'" && sql[i + 1] !== "'")) i += sql[i] === "'" ? 2 : 1;
 			i++;
-			out += "''";
+			code += "''";
 		} else if (c === '"' || c === '`' || c === '[') {
 			const close = c === '[' ? ']' : c;
 			const end = sql.indexOf(close, i + 1);
-			out += ` ${sql.slice(i + 1, end === -1 ? sql.length : end).replace(/\W/g, '_')} `;
+			code += ` q_${sql.slice(i + 1, end === -1 ? sql.length : end).replace(/\W/g, '_')} `;
 			i = end === -1 ? sql.length : end + 1;
 		} else {
-			out += c;
+			code += c;
 			i++;
 		}
 	}
-	return out;
+	return { code, comments };
 }
 
 // 1. Append-only, with the one recovery exception.
+const neutralised = new Map();
 for (const line of git('diff', '--name-status', '--no-renames', base, '--', MIGRATIONS).split('\n')) {
 	if (!line.trim()) continue;
 	const [status, path] = line.split('\t');
 	const file = path.slice(MIGRATIONS.length + 1);
 	if (status === 'A') continue;
-	if (status === 'M' && NEUTRALISED.test(read(file))) {
-		console.log(`${file}: accepted as neutralised after a restore.`);
-		continue;
+	if (status === 'M') {
+		const sql = read(file);
+		const { code, comments } = scan(sql);
+		if (NEUTRALISED.test(comments) && /^\s*(SELECT\s+1\s*;\s*)+$/i.test(code)) {
+			console.log(`${file}: accepted as neutralised after a restore; replaying the no-op.`);
+			neutralised.set(file, sql);
+			continue;
+		}
+		if (NEUTRALISED.test(comments)) {
+			fail(`${path}: a neutralised migration must contain only "SELECT 1;" and the marker comment.`);
+			continue;
+		}
 	}
 	fail(`${path}: migrations already on ${baseRef} must not change (status ${status}). Add a new migration instead.`);
 }
@@ -105,25 +129,26 @@ const DESTRUCTIVE = [
 	[/\bALTER\s+TABLE\b[^;]*?\bDROP\b/i, 'ALTER TABLE ... DROP'],
 	[/\bALTER\s+TABLE\b[^;]*?\bRENAME\b/i, 'ALTER TABLE ... RENAME'],
 	[/\bDELETE\s+FROM\b/i, 'DELETE'],
-	[/\bUPDATE\s+(OR\s+\w+\s+)?[\w.]+\s+SET\b/i, 'UPDATE'],
-	[/\bDO\s+UPDATE\b/i, 'upsert DO UPDATE'],
+	[/\bUPDATE\b[^;]*?\bSET\b/i, 'UPDATE'],
 	[/\bREPLACE\s+INTO\b|\bOR\s+REPLACE\b/i, 'REPLACE']
 ];
+// Trigger bodies hold their own BEGIN ... END and semicolons; set them aside before looking at statements.
+const TRIGGER_BODY = /\bCREATE\s+(TEMP\w*\s+)?TRIGGER\b[\s\S]*?\bBEGIN\b[\s\S]*?;\s*END\b/gi;
 for (const file of newFiles) {
-	const sql = read(file);
-	const body = code(sql);
-	if (!/;\s*$/.test(body)) fail(`${file}: end the last statement with ";". Wrangler appends its own INSERT to the file.`);
-	if (/\b(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(body.replace(/\bCREATE\s+TRIGGER\b[\s\S]*?\bEND\b/gi, ''))) {
+	const { code, comments } = scan(read(file));
+	if (!/;\s*$/.test(code)) fail(`${file}: end the last statement with ";". Wrangler appends its own INSERT to the file.`);
+	const statements = code.replace(TRIGGER_BODY, ' ').split(';');
+	if (statements.some((s) => /^\s*(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(s))) {
 		fail(`${file}: do not manage transactions; D1 runs each migration file as one transaction.`);
 	}
-	if (/\bPRAGMA\s+foreign_keys\s*=\s*(OFF|0|FALSE|NO)\b/i.test(body)) {
+	if (/\bPRAGMA\s+(\w+\s*\.\s*)?foreign_keys\s*[=(]/i.test(code)) {
 		fail(
-			`${file}: PRAGMA foreign_keys = OFF does nothing inside D1's transaction. Dropping a table that others reference with ON DELETE CASCADE deletes their rows even with defer_foreign_keys, so do not rebuild such a table; add columns instead.`
+			`${file}: do not set PRAGMA foreign_keys; it does nothing inside D1's transaction. Dropping a table that others reference with ON DELETE CASCADE deletes their rows even with defer_foreign_keys, so do not rebuild such a table; add columns instead.`
 		);
 	}
-	if (!REASON.test(sql)) {
+	if (!REASON.test(comments)) {
 		for (const [pattern, label] of DESTRUCTIVE) {
-			if (pattern.test(body))
+			if (pattern.test(code))
 				fail(`${file}: contains ${label}. If intended, explain why existing data is safe in a "-- data-safety: <reason>" comment.`);
 		}
 	}
@@ -142,30 +167,36 @@ function apply(file, sql) {
 		db.exec('BEGIN');
 		db.exec(query);
 		db.exec('COMMIT');
-		return true;
 	} catch (error) {
 		if (db.isTransaction) db.exec('ROLLBACK');
 		fail(`${file}: ${error.message}`);
 		return false;
 	}
+	// An unclosed comment or quote at the end of the file swallows the ledger INSERT: D1 would never record
+	// the migration and would run it again on every deploy.
+	if (!db.prepare('SELECT 1 FROM d1_migrations WHERE name = ?').get(file)) {
+		fail(`${file}: Wrangler's ledger INSERT did not run after it. Check for an unclosed comment or quote at the end.`);
+		return false;
+	}
+	return true;
 }
-function seed(file) {
-	const path = `${SEEDS}/${file}`;
-	if (!existsSync(path)) return true;
+function seed(file, sql) {
+	if (sql === null) return true;
 	try {
-		db.exec(readFileSync(path, 'utf8'));
+		db.exec(sql);
 		return true;
 	} catch (error) {
-		fail(`${path}: ${error.message}`);
+		fail(`${SEEDS}/${file}: ${error.message}`);
 		return false;
 	}
 }
+const workingSeed = (file) => (existsSync(`${SEEDS}/${file}`) ? readFileSync(`${SEEDS}/${file}`, 'utf8') : null);
 
 const quote = (name) => `"${name.replaceAll('"', '""')}"`;
 const tables = () =>
 	db
 		.prepare(
-			"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations' ORDER BY name"
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_' AND name <> 'd1_migrations' ORDER BY name"
 		)
 		.all()
 		.map((r) => r.name);
@@ -177,51 +208,79 @@ const columnsOf = (table) =>
 const rowsOf = (table) => db.prepare(`SELECT * FROM ${quote(table)}`).all();
 
 let ok = true;
-for (const file of baseFiles) ok = ok && apply(file, git('show', `${base}:${MIGRATIONS}/${file}`)) && seed(file);
+for (const file of baseFiles) {
+	if (!ok) break;
+	if (neutralised.has(file)) {
+		// Production replays the no-op after a restore, and that migration's schema (and so its seed) is gone.
+		ok = apply(file, neutralised.get(file));
+		continue;
+	}
+	// Seeds for migrations already on the base are read from the base, so a pull request cannot remove the
+	// rows that would show its own data loss. A seed the base does not have yet comes from this branch.
+	const path = `${SEEDS}/${file}`;
+	ok = apply(file, git('show', `${base}:${MIGRATIONS}/${file}`)) && seed(file, gitFile(path) ?? workingSeed(file));
+}
+
+/** Requires every snapshot table, column and row to still exist, apart from what the migrations allow. */
+function verify(before, allowed, after) {
+	const present = new Set(tables());
+	for (const [table, rows] of before) {
+		if (allowed.has(table)) continue;
+		if (!present.has(table)) {
+			fail(`After ${after}: table ${table} no longer exists. If intended, add "-- data-safety-allow: ${table}".`);
+			continue;
+		}
+		const kept = new Set(columnsOf(table));
+		const original = Object.keys(rows[0] ?? {});
+		for (const c of original) {
+			if (!kept.has(c) && !allowed.has(`${table}.${c}`)) {
+				fail(`After ${after}: table ${table} lost column ${c}. If intended, add "-- data-safety-allow: ${table}.${c}".`);
+			}
+		}
+		const cols = original.filter((c) => kept.has(c) && !allowed.has(`${table}.${c}`));
+		const where = cols.map((c) => `${quote(c)} IS ?`).join(' AND ') || '1';
+		for (const row of rows) {
+			const found = db.prepare(`SELECT 1 FROM ${quote(table)} WHERE ${where} LIMIT 1`).get(...cols.map((c) => row[c]));
+			if (!found) fail(`After ${after}: table ${table}: a seeded row changed or disappeared: ${JSON.stringify(row)}`);
+		}
+	}
+	try {
+		const integrity = db.prepare('PRAGMA integrity_check').all();
+		if (integrity[0]?.integrity_check !== 'ok') fail(`After ${after}: integrity_check: ${JSON.stringify(integrity)}`);
+		const orphans = db.prepare('PRAGMA foreign_key_check').all();
+		if (orphans.length) fail(`After ${after}: foreign_key_check found rows pointing at nothing: ${JSON.stringify(orphans)}`);
+	} catch (error) {
+		// For example "foreign key mismatch": a referenced table lost the key its children point at.
+		fail(`After ${after}: schema check failed: ${error.message}`);
+	}
+}
 
 if (ok) {
 	const before = new Map(tables().map((t) => [t, rowsOf(t)]));
 	const allowed = new Set();
-	for (const file of newFiles)
-		for (const [, list] of read(file).matchAll(ALLOW)) for (const item of list.split(/[\s,]+/)) if (item) allowed.add(item);
+	for (const file of newFiles) {
+		for (const [, list] of scan(read(file)).comments.matchAll(ALLOW)) {
+			for (const item of list.split(/[\s,]+/)) if (item) allowed.add(item);
+		}
+	}
 
-	for (const file of newFiles) ok = ok && apply(file, read(file)) && seed(file);
+	// Checked after each migration and before its seed, so seed rows cannot stand in for rows it deleted.
+	for (const file of newFiles) {
+		if (!apply(file, read(file))) {
+			ok = false;
+			break;
+		}
+		verify(before, allowed, file);
+		if (!seed(file, workingSeed(file))) {
+			ok = false;
+			break;
+		}
+	}
+	if (newFiles.length === 0) verify(before, allowed, 'the base migrations');
 
+	// 5. Every table has seed rows for the next check.
 	if (ok) {
-		const after = new Set(tables());
-		for (const [table, rows] of before) {
-			if (allowed.has(table)) continue;
-			if (!after.has(table)) {
-				fail(`Table ${table} no longer exists after the new migrations. If intended, add "-- data-safety-allow: ${table}".`);
-				continue;
-			}
-			const kept = new Set(columnsOf(table));
-			const original = Object.keys(rows[0] ?? {});
-			for (const c of original) {
-				if (!kept.has(c) && !allowed.has(`${table}.${c}`))
-					fail(`Table ${table} lost column ${c}. If intended, add "-- data-safety-allow: ${table}.${c}".`);
-			}
-			const count = db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n;
-			if (count < rows.length) fail(`Table ${table} had ${rows.length} seeded rows and now has ${count}.`);
-			for (const row of rows) {
-				const cols = original.filter((c) => kept.has(c) && !allowed.has(`${table}.${c}`));
-				const where = cols.map((c) => `${quote(c)} IS ?`).join(' AND ');
-				const found = db.prepare(`SELECT 1 FROM ${quote(table)} WHERE ${where} LIMIT 1`).get(...cols.map((c) => row[c]));
-				if (!found) fail(`Table ${table}: a seeded row changed or disappeared: ${JSON.stringify(row)}`);
-			}
-		}
-		try {
-			const integrity = db.prepare('PRAGMA integrity_check').all();
-			if (integrity[0]?.integrity_check !== 'ok') fail(`integrity_check: ${JSON.stringify(integrity)}`);
-			const orphans = db.prepare('PRAGMA foreign_key_check').all();
-			if (orphans.length) fail(`foreign_key_check found rows pointing at nothing: ${JSON.stringify(orphans)}`);
-		} catch (error) {
-			// For example "foreign key mismatch": a referenced table lost the key its children point at.
-			fail(`Schema check failed after the new migrations: ${error.message}`);
-		}
-
-		// 5. Every table has seed rows for the next check.
-		for (const table of after) {
+		for (const table of tables()) {
 			if (db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n === 0) {
 				fail(`Table ${table} has no seed rows. Add ${SEEDS}/<the migration that creates it>.sql in this pull request.`);
 			}
