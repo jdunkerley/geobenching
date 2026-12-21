@@ -64,7 +64,9 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `auth/google.ts` | Google OAuth client; check that sign-in is configured |
 | `auth/cookies.ts` | The session cookie and the two short-lived OAuth cookies |
 | `context.ts` | Request-scoped values: the current user and the CSP nonce |
-| `guard.ts` | `bindings`, `currentUser`, `requireUser`, `requireAdmin`, `requireSignedIn`, `requireSameOrigin` |
+| `guard.ts` | `bindings`, `currentUser`, `requireUser`, `requireAdmin`, `requireSignedIn`, `requireSameOrigin`; built on `http.ts` |
+| `http.ts` | Framework-free request checks (same origin, signed in, admin), the 405 response and the capped multipart read |
+| `bench-api.ts` | The bench detail, visit and missing-flag resource routes, as plain functions of a `Request` |
 | `input.ts` | Pure parsing: numbers, bounding boxes, the same-origin comparison, the capped body reader |
 | `jpeg.ts` | JPEG sanitiser: validates structure, keeps only an allowlist of segments, drops all metadata |
 | `photos.ts` | Put, get and delete objects in R2 |
@@ -76,7 +78,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads from Task 3 of the visits plan), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
-| `access.ts` | Who may see a photo, and serving it with the right cache headers |
+| `access.ts` | Who may see a photo (bench photos, then visit photos), and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
 | `lifecycle.ts` | Remove a bench, approve, reject, ban, delete account; remove a visit; approve, reject and remove visit photos; ban a visitor. Every deletion lists the visit photos it makes unreachable in the same transaction and deletes them afterwards |
 
@@ -92,9 +94,13 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
-| `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000 |
+| `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000, with visit count, last visit month and the missing flag |
 | `POST /api/benches` | signed in, not suspended | Multipart upload |
 | `POST /api/benches/:id/report` | signed in, not suspended | Report with a reason |
+| `GET /api/benches/:id` | public (admins also see gone benches) | Drawer data: counts, the 20 latest visits, and the caller's own visit and flag; never cached |
+| `POST /api/benches/:id/visit` | signed in, not suspended | Visit submission, with both photo sizes or neither |
+| `DELETE /api/benches/:id/visit` | signed in (suspended users too) | Removes the caller's visit and its photo |
+| `POST /api/benches/:id/missing` | signed in, not suspended | Flags the bench as missing |
 | `GET /photos/:key/:size` | by status | Streams `main` or `thumb` from R2 |
 
 ## Data model
@@ -262,7 +268,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 | Cross-site requests | Every action first checks that the `Origin` header matches the site |
 | Authorisation | Every loader and action calls a guard; `/me` acts only on the signed-in user's own data; the ban target is derived from the bench, not from the form |
 | Photo metadata | Removed twice: canvas re-encoding in the browser, then the server sanitiser, which keeps only an allowlist of JPEG segments and rejects anything unknown |
-| Photo access | `/photos` looks the bench up by key. Published (or gone): public, cached for a day. Pending: owner or admin only, never cached. Rejected or unknown: 404 |
+| Photo access | `/photos` looks the key up as a bench photo, then as a visit photo. Bench photo: published or gone is public and cached for a day; pending is the owner or an admin, never cached; rejected or unknown is 404. Visit photo: published on a published or gone bench is public; published on a pending or rejected bench, or pending, is the visitor or an admin, never cached; anything else is 404 |
 | Public data | Photo, location (rounded to about 1 metre), note, display name, month and year. Never user ids or exact times |
 | Content Security Policy | Scripts limited to the site plus a per-request nonce; images and connections limited to the site and the tile host. Applied in production builds |
 | Abuse | 20 uploads a day per person, reserved atomically so parallel requests cannot exceed it; the request body is capped at 2 MB as it is read, with or without a `Content-Length`; suspended users cannot upload or report; the fake moderator cannot be enabled in a production build |
@@ -272,7 +278,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 - `npm test` runs 142 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
-- Route modules have no automated tests of their own; they only parse input and call the tested server modules.
+- Page route modules have no automated tests of their own; they only parse input and call the tested server modules. The bench API resource routes hand the request to `bench-api.ts`, whose tests send real requests, including cross-site, signed-out, suspended and unsupported-method ones.
 
 ## Known limits
 
