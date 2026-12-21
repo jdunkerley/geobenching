@@ -71,7 +71,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `benches.ts` | All bench SQL, including the bounding-box query |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
-| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; shared by bench and visit photos), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
+| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads from Task 3 of the visits plan), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
@@ -148,7 +148,7 @@ erDiagram
 - Deleting a user removes their sessions, benches, reports, visits and missing reports; deleting a bench removes its reports, visits and missing reports (`ON DELETE CASCADE`).
 - `uploads` and `banned_subjects` deliberately have no link to `users`. They are keyed by a one-way hash of the Google account id so that the upload limit survives deleting a bench or an account, and a ban survives deleting the account. Upload rows are pruned after 24 hours.
 - No email address or profile picture is stored.
-- R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg` for bench photos and visit photos alike. The key is random, fresh per upload, and unrelated to the bench id.
+- R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg` for bench photos, and will hold visit photos the same way once users can upload them (Task 5 of the visits plan). The key is random, fresh per upload, and unrelated to the bench id.
 - Bench status is `pending`, `published`, `rejected` or `gone`. Only an admin sets `gone`, for a bench that is no longer there: it leaves the map but keeps its photos. A visit photo has its own status, `pending`, `published` or `rejected`, typed `ModerationStatus`, which never includes `gone`. A `CHECK` keeps a visit's `photo_key` and `photo_status` consistent: a stored photo is pending or published, and a rejected photo has no key.
 
 ## Main flows
