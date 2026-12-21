@@ -94,7 +94,7 @@ Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These
 | 60 | Expired upload-limit rows are pruned for everyone on each upload, not only for the uploader | A deleted user's hash could otherwise stay past the promised 24 hours | Rows of a site with no uploads at all stay until the next upload |
 | 61 | The sanitiser checks the scan header and requires image data after it | A JPEG with an empty scan passed and would show as a broken image | None |
 | 62 | Approving clears old reports and publishes in one transaction | A report filed just after approval could be erased | None |
-| 63 | The deploy job gives the Cloudflare token only to the two wrangler steps, and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
+| 63 | The deploy job gives the Cloudflare token only to the wrangler steps (two at the time; three since 67), and skips if `main` has moved on | Install scripts could read the token; an older run could deploy over a newer one | None |
 | 64 | Round 2: the ban resolves the bench, its owner and the Google account in one query and tells the admin if there was nobody to ban; account deletion lists photos and deletes in one transaction; a report and its takedown are one transaction | Three remaining races between a slow request and a deletion, an upload or an approval | None |
 | 65 | Round 3: Approve carries a revision of what the admin saw and fails with "reload" if the bench has since changed; waiting deploys all keep their place in the queue | An old queue tab could republish a bench and hide new reports; a burst of pushes could drop the newest deploy | An admin with a stale page has to reload before approving |
 | 66 | After round 4: each takedown gives the bench a fresh token that Approve must match (migration `0003`); the queue is read in one transaction; the pin is locked while an upload is in progress; a browser that cannot draw the map gets a message | The four Minor findings left open by the final review round | None |
@@ -102,6 +102,14 @@ Two independent reviewers (Claude Opus and GPT Sol) read the whole branch. These
 Left as designed: a library photo with no location data still takes its pin from the device's current position, shown with a "From your device" badge for the user to confirm.
 
 Review findings that were looked at and left for later are listed, with reasons, in the final review. The main ones: route files have no tests of their own, old sessions are not pruned, and the map's 2,000-bench cap has no defined order.
+
+## 6. Decisions made after pull request 1
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 67 | `main` is protected, admins included: pull requests only, up to date, four required checks. CI now runs the tests and a migration safety check, and the deploy records a D1 Time Travel restore point before migrating (pull request 2) | CI never ran the tests, and migrations went straight to production unchecked | Every change, however small, needs a pull request and a green CI run |
+| 68 | The migration check replays each file in one transaction, exactly as Wrangler sends it, against per-migration seed data, and refuses `PRAGMA foreign_keys = OFF` | The council review of pull request 2 showed that replaying outside a transaction missed the cascade a table rebuild causes on D1, and that seed data read from `main` would lock `main` once a table was added | The check models D1 in SQLite rather than running on D1 itself |
+
 
 ## Outstanding: needs you
 

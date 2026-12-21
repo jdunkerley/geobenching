@@ -1,7 +1,7 @@
--- Representative rows for every table, used by scripts/check-migrations.mjs to prove that new migrations
--- keep existing data. It must apply cleanly to the schema on main: when a migration adds a table or column,
--- extend this file in a later pull request, once that migration is on main.
--- Values are fictional. Every table should have rows that exercise each status and each foreign key.
+-- Seed rows for the schema as of migration 0003 (users, sessions, benches, reports, uploads, banned_subjects).
+-- scripts/check-migrations.mjs loads each test/fixtures/seed/<migration>.sql right after that migration, then
+-- proves the rows survive every later migration. A migration that adds a table or column adds its own seed
+-- file, named after it, in the same pull request. Values are fictional.
 
 INSERT INTO users (id, google_sub, display_name, role, banned, created_at) VALUES
   ('00000000-0000-4000-8000-000000000001', 'seed-sub-ada', 'Ada', 'user', 0, 1763500000000),

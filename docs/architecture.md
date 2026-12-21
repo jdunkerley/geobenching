@@ -235,11 +235,18 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 ## Protecting data
 
-- `main` is protected: changes arrive through pull requests, and the checks below must pass first.
+- `main` is protected: changes arrive through pull requests (admins included), the branch must be up to date, and four checks must pass: Biome and types (including a build), Tests, Migration safety and Secret scan.
 - **Tests** run the whole suite in the Workers runtime on every push, including the deletion, cascade and failure-injection tests.
-- **Migration safety** (`scripts/check-migrations.mjs`, `npm run check:migrations`):
-  - migrations already on `main` may not change, and new ones must sort after them;
-  - a new migration that drops, deletes, overwrites or renames must give a `-- data-safety: <reason>` comment;
-  - `main`'s migrations are applied to an empty SQLite database with foreign keys enforced, as D1 enforces them; `test/fixtures/seed.sql` is loaded; the new migrations are applied; every table, column and seeded row must survive. This catches the D1 trap where rebuilding a table cascades deletes into its child tables.
-  - When a migration adds a table or column, extend `test/fixtures/seed.sql` in a follow-up once that migration is on `main` (the seed must match `main`'s schema). The check fails if any table has no seed rows.
-- **Restore point.** Before the deploy job applies migrations to production, it records a D1 Time Travel bookmark and writes the one-line restore command into the job summary. If no bookmark can be read, nothing is migrated. Time Travel keeps 7 days of history on the free plan, 30 on paid.
+- **Migration safety** (`scripts/check-migrations.mjs`, `npm run check:migrations`). On a branch it compares with `main`; on a push to `main` it compares with the commit before the push.
+  - Migrations already on `main` may not change. New ones are named `NNNN_name.sql` and sort after them, so the order matches Wrangler's.
+  - Each file ends its last statement with `;` (Wrangler appends its own `INSERT`) and does not open or close transactions (D1 runs each file as one).
+  - Anything that drops, deletes, updates, replaces or renames needs a `-- data-safety: <reason>` comment. `PRAGMA foreign_keys = OFF` is refused: inside D1's transaction it does nothing.
+  - The upgrade is replayed in SQLite with foreign keys on, each file in one transaction exactly as Wrangler sends it. After each migration its seed file `test/fixtures/seed/<migration>.sql` is loaded. Every table, column and seeded row from `main`'s schema must survive the new migrations, and every table must end with seed rows.
+  - **Never rebuild a table that others reference with `ON DELETE CASCADE`** (create new, copy, drop, rename). On D1, `DROP TABLE` deletes the child rows even with `defer_foreign_keys`. Add columns instead. The replay catches this.
+  - A migration that adds a table or column adds its seed file, named after the migration, in the same pull request.
+  - Intended removals: `-- data-safety-allow: <table>` or `<table>.<column>` exempts exactly those from the survival check; everything else is still checked.
+- **Restore point.** When migrations are pending, the deploy job records a D1 Time Travel bookmark and writes the restore command into the job summary before migrating; if it cannot, nothing is migrated. Deploys with nothing to migrate skip this. Time Travel keeps 7 days of history on the free plan, 30 on paid.
+- **Undoing a bad migration.**
+  1. Run the restore command from the deploy's job summary. This returns the whole database to that moment: every write since then is lost, not only the migration's.
+  2. The restore also removes the migration from D1's record of applied migrations, so the next deploy would run it again. In a pull request, replace the migration's body with a no-op such as `SELECT 1;` and add `-- data-safety: neutralised after restore <bookmark>`. This is the only edit to an existing migration the check accepts.
+  3. Merge; the deploy applies the no-op. Then write a corrected migration as a new file.
