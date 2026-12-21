@@ -1,5 +1,5 @@
 import { MISSING_THRESHOLD } from './missing';
-import type { Bench, BenchStatus, User, VisitPhotoStatus } from './types';
+import type { Bench, BenchStatus, ModerationStatus, User, VisitPhotoStatus } from './types';
 import { monthOf, VISIT_LIST_LIMIT } from './visits';
 
 export interface NewBench {
@@ -129,7 +129,7 @@ export async function setBenchStatus(db: D1Database, id: string, status: BenchSt
  * Records the automated check's result, but only on a bench nobody has decided yet (still pending, no reason).
  * Returns false when an admin, a ban or the owner got there first, so a slow check never overrides them.
  */
-export async function applyModeration(db: D1Database, id: string, status: BenchStatus, reason: string | null): Promise<boolean> {
+export async function applyModeration(db: D1Database, id: string, status: ModerationStatus, reason: string | null): Promise<boolean> {
 	const update = await db
 		.prepare("UPDATE benches SET status = ?, moderation_reason = ? WHERE id = ? AND status = 'pending' AND moderation_reason IS NULL")
 		.bind(status, reason, id)
