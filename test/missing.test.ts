@@ -118,4 +118,41 @@ describe('missing flags', () => {
 		expect(listed.map((item) => item.benchId)).not.toContain(once.id);
 		expect(await missingRevision(env.DB, 'no-such-bench')).toBe('');
 	});
+
+	it('clears the moderation reason once a bench is marked gone', async () => {
+		const bench = await flaggedTwice();
+		expect(await markGone(env.DB, bench.id, await missingRevision(env.DB, bench.id))).toBe(true);
+		expect(await getBench(env.DB, bench.id)).toMatchObject({ status: 'gone', moderationReason: null });
+	});
+
+	it('refuses a stale revision even on a bench whose reason looks like an earlier claim', async () => {
+		const bench = await flaggedTwice();
+		await env.DB.prepare('UPDATE benches SET moderation_reason = ? WHERE id = ?').bind('Being marked as gone.', bench.id).run();
+		expect(await markGone(env.DB, bench.id, 'stale')).toBe(false);
+		expect(await missingCount(bench.id)).toBe(2);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('published');
+	});
+
+	it('does not list a flagged bench that is no longer published', async () => {
+		const bench = await flaggedTwice();
+		await setBenchStatus(env.DB, bench.id, 'gone', null);
+		expect((await listFlaggedBenches(env.DB)).map((item) => item.benchId)).not.toContain(bench.id);
+	});
+
+	it('builds the revision from the flag ids in sorted order, whatever order they were filed in', async () => {
+		const bench = await makeBench();
+		const users = (await Promise.all([makeUser(), makeUser(), makeUser()])).map((u) => u.id).sort();
+		const p = crypto.randomUUID();
+		// Neither the filing order nor the user order matches the id order.
+		for (const [userId, id] of [
+			[users[1], `${p}-3`],
+			[users[2], `${p}-1`],
+			[users[0], `${p}-2`]
+		]) {
+			await env.DB.prepare('INSERT INTO missing_reports (id, bench_id, user_id, created_at) VALUES (?, ?, ?, ?)')
+				.bind(id, bench.id, userId, T)
+				.run();
+		}
+		expect(await missingRevision(env.DB, bench.id)).toBe(`${p}-1,${p}-2,${p}-3`);
+	});
 });
