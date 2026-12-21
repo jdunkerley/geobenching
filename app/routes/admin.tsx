@@ -9,7 +9,8 @@ import {
   UserXIcon,
   XIcon,
 } from "lucide-react";
-import { useFetcher } from "react-router";
+import { useState } from "react";
+import { Link, useFetcher } from "react-router";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
 import {
   approveBench,
@@ -403,15 +404,27 @@ function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
   );
 }
 
-function MissingCard({ item }: { item: FlaggedBench }) {
-  const fetcher = useFetcher();
+/** Each flagged bench's fetcher has a stable key, so the page can read its response after the card has gone. */
+const missingFetcherKey = (benchId: string) => `missing-${benchId}`;
+
+function MissingCard({
+  item,
+  onMarkGone,
+}: {
+  item: FlaggedBench;
+  /** Told which bench "Mark as gone" was sent for; the page then watches that fetcher's response. */
+  onMarkGone: (benchId: string) => void;
+}) {
+  const fetcher = useFetcher({ key: missingFetcherKey(item.benchId) });
   const message = messageOf(fetcher.data);
   const busy = fetcher.state !== "idle";
-  const send = (intent: "markGone" | "clearMissing") =>
+  const send = (intent: "markGone" | "clearMissing") => {
+    if (intent === "markGone") onMarkGone(item.benchId);
     fetcher.submit(
       { intent, benchId: item.benchId, revision: item.revision },
       { method: "post" },
     );
+  };
 
   return (
     <Card>
@@ -459,6 +472,16 @@ function MissingCard({ item }: { item: FlaggedBench }) {
 export default function Admin({ loaderData }: Route.ComponentProps) {
   const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
   const total = queue.length + heldPhotos.length + flagged.length;
+  const [markedGone, setMarkedGone] = useState<string | null>(null);
+  // A successful "Mark as gone" removes the card on revalidation. Using the same fetcher key here keeps that
+  // fetcher, and its response, after the card unmounts. Only the action's confirmed goneBenchId shows the link:
+  // a refused request (409), or the card leaving the queue for another reason, never does.
+  const goneFetcher = useFetcher({
+    key: missingFetcherKey(markedGone ?? "none"),
+  });
+  const confirmed = (goneFetcher.data as { goneBenchId?: string } | undefined)
+    ?.goneBenchId;
+  const goneId = markedGone && confirmed === markedGone ? markedGone : null;
 
   return (
     <div className="min-h-dvh">
@@ -469,6 +492,17 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
           decision.
         </p>
 
+        {goneId && (
+          <Alert variant="success">
+            <CircleCheckIcon />
+            <AlertDescription>
+              The bench is marked as gone.{" "}
+              <Link to={`/?bench=${goneId}`} className="font-medium underline">
+                Open bench
+              </Link>
+            </AlertDescription>
+          </Alert>
+        )}
         {total === 0 && (
           <Empty className="py-16">
             <EmptyHeader>
@@ -496,7 +530,11 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
           <HeldVisitPhotoCard key={item.photoKey} item={item} />
         ))}
         {flagged.map((item) => (
-          <MissingCard key={item.benchId} item={item} />
+          <MissingCard
+            key={item.benchId}
+            item={item}
+            onMarkGone={setMarkedGone}
+          />
         ))}
       </main>
     </div>
