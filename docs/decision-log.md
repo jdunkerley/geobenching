@@ -122,6 +122,7 @@ Spec: `superpowers/specs/2026-12-21-bench-visits-design.md`. Plan: `superpowers/
 | 72 | Bench status gains `gone`; the outcome of a check has its own type, `ModerationStatus`, so `gone` can never become a photo status | Visit photos reuse the bench moderation code | None |
 | 73 | A bench upload whose bench is marked gone while its check runs is reported as not accepted: "This bench is no longer on the map." | Needs an approval, two flags and an admin decision within one check, but the type must still say something | The add page shows "Photo not accepted" in that case |
 | 74 | A visit clears missing reports in the same batch with a `DELETE` that repeats the visit write's eligibility check; the missing revision is the bench's flag ids in order | Inside one transaction the repeated check is true exactly when the write happened, with no reliance on `changes()`; random flag ids make a cleared-and-reflagged bench look different even with the same count and times | None |
+| 75 | If a visit photo's verdict cannot be written, the visit, objects and slot are kept and the photo waits in the queue with no reason; a verdict that arrives for a replaced or removed photo tells the visitor "This photo has since been replaced or removed." | The visit already counts once its batch commits; the queue lists undecided photos, as it does undecided benches | An admin may see a few undecided photos to approve by hand |
 
 
 ## Outstanding: needs you

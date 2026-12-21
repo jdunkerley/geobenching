@@ -75,6 +75,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
 | `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; shared by bench and visit photos), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
+| `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
 | `lifecycle.ts` | Remove, approve, reject, ban, delete account |
@@ -206,6 +207,37 @@ sequenceDiagram
 The bench is inserted as `pending` and only an explicit clean verdict publishes it, so any failure leaves it unpublished.
 
 The check can take up to a minute, and the bench is already in the admin queue during that time. Its result is only written if the bench is still undecided: a rejection, ban or deletion made meanwhile stands. The one exception is an unsafe verdict, which always rejects. A failed upload (storage error, suspended owner) gives its slot back.
+
+### Visit
+
+A visit submission is `POST /api/benches/:id/visit`, with or without a photo. The visit is written by one guarded statement (bench published, visitor not suspended) and, in the same batch, clears the bench's missing reports. Without a photo nothing else happens: no upload slot, no storage, no AI. With a photo:
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as Worker
+  participant R as R2
+  participant D as D1
+  participant A as Workers AI
+  B->>B: resize to main and thumb (no location step)
+  B->>W: POST /api/benches/:id/visit (main, thumb)
+  W->>W: sizes, both or neither, sanitise both JPEGs
+  W->>D: reserve an upload slot (shared with bench photos)
+  W->>R: store both objects under a new key
+  W->>D: one batch: read the old key, upsert the visit as pending, clear missing reports
+  W->>R: delete the old photo's objects
+  W->>A: moderate main and thumb
+  W->>D: record the verdict for this key only
+  W-->>B: the photo's outcome and the bench's new counts
+```
+
+| Verdict | Photo |
+|---|---|
+| unsafe (either image) | Objects deleted, key forgotten, status `rejected` with the reason; applies even over an approval made during the check |
+| not a bench, people or number plates, or a check failed | Stays `pending` with the reason; goes to the admin queue |
+| otherwise | `published` |
+
+The visit counts whatever the verdict. A verdict for a photo that has since been replaced, removed or decided changes nothing. If the verdict cannot be written, the photo stays `pending` with no reason and appears in the admin queue. A failed storage or database write deletes the new objects, gives the slot back and leaves the visit and its earlier photo as they were. Removing a visit deletes the row and then its photo, whatever the bench's status.
 
 ### Browsing
 
