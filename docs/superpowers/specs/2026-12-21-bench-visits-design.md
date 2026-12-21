@@ -35,7 +35,7 @@ The built v1 already does several things the first draft of this spec asked for.
 
 ## Changes to v1 behaviour
 
-1. **Photo cache lifetime is one day.** `servePhoto` sends `Cache-Control: public, max-age=86400` for published photos instead of `public, max-age=31536000, immutable`. This shortens the known limit in `architecture.md` that a taken-down photo stays in browser caches for a year.
+1. **Photo cache lifetime is one day.** `servePhoto` sends `Cache-Control: public, max-age=86400` for published photos instead of `public, max-age=31536000, immutable`. This shortens the known limit in `architecture.md` that a taken-down photo stays in browser caches for a year. It applies to responses fetched after the deploy; copies already cached keep their original year.
 2. **Bench status `gone`.** `BenchStatus` gains `gone`. Anything that switches on status (`canViewPhoto`, `/me`, the admin queue) handles it.
 3. **Deleting a bench** (`removeBench`) also deletes the photo objects of every visit to it. The visit keys are read in the same batch as the delete.
 4. **Deleting an account** (`deleteAccount`) also deletes the photo objects of the user's own visits and of other people's visits to the user's benches, read in the same batch as the delete.
@@ -56,7 +56,8 @@ CREATE TABLE visits (
   PRIMARY KEY (bench_id, user_id),
   CHECK (photo_status IS NULL OR photo_status IN ('pending', 'published', 'rejected')),
   -- a stored photo is pending or published; a rejected photo has no stored objects; no photo means no status
-  CHECK ((photo_key IS NOT NULL AND photo_status IN ('pending', 'published'))
+  -- (SQLite passes a CHECK that evaluates to NULL, hence the explicit IS NOT NULL)
+  CHECK ((photo_key IS NOT NULL AND photo_status IS NOT NULL AND photo_status IN ('pending', 'published'))
       OR (photo_key IS NULL AND (photo_status IS NULL OR photo_status = 'rejected')))
 );
 CREATE INDEX visits_bench   ON visits (bench_id, visited_at);
@@ -64,6 +65,7 @@ CREATE INDEX visits_user    ON visits (user_id);
 CREATE INDEX visits_pending ON visits (photo_status);
 
 CREATE TABLE missing_reports (
+  id          TEXT NOT NULL UNIQUE,     -- random UUID per flag; the queue revision is built from these
   bench_id    TEXT NOT NULL REFERENCES benches(id) ON DELETE CASCADE,
   user_id     TEXT NOT NULL REFERENCES users(id)   ON DELETE CASCADE,
   created_at  INTEGER NOT NULL,
@@ -92,19 +94,29 @@ Computed with subqueries in the bench queries. At this scale there are no counte
 - **Who.** Any signed-in, non-suspended user can visit or flag a `published` bench, including its owner. The eligibility check (bench is `published`, user exists and `banned = 0`) is part of the SQL statement that writes the row. If the statement writes nothing, the request is a 404.
 - **Visit submission.** A visit submission is a user's `POST /api/benches/:id/visit`, with or without a photo. It sets `visited_at` to now and, in the same D1 `batch`, deletes all `missing_reports` for the bench, but only if the visit write succeeded. Nothing else clears missing reports: moderation verdicts and admin photo actions never do.
 - **Revisit without a photo.** Updates `visited_at` only. The existing photo and its status are kept.
-- **Revisit with a photo.** Replaces the photo. The new objects are written to R2 and the row updated first; then the previous photo's objects are deleted.
-- **Remove visit.** Deletes the row, then its R2 objects. Allowed for any bench status, so a user can remove a visit to a gone bench.
+- **Revisit with a photo.** Replaces the photo. The new objects are written to R2 first. The previous `photo_key` is read in the same D1 batch as the guarded upsert (the batch is one transaction), and its objects are deleted only after that batch succeeds. If the guard writes nothing, the previous objects are kept and the new ones deleted. Two concurrent replacements therefore each delete exactly the key they displaced.
+- **Remove visit.** Reads the `photo_key` and deletes the row in one batch, then deletes those R2 objects. Allowed for any bench status, so a user can remove a visit to a gone bench.
 - **Missing flag.** A guarded `INSERT OR IGNORE` into `missing_reports`. There is no way to withdraw a flag; a visit clears it.
-- **Stale updates.** Every update that applies a moderation verdict or an admin photo decision includes `WHERE bench_id = ? AND user_id = ? AND photo_key = ?`. Clean or hold verdicts and admin approvals also require `photo_status = 'pending'`, and the automated verdict additionally requires `moderation_reason IS NULL` (as v1's `applyModeration` does). If the row no longer matches, because the photo was replaced, removed or decided meanwhile, the update does nothing. An unsafe verdict always rejects its own `photo_key`, even over an approval made during the check, matching v1 decision 56. R2 deletions triggered by a verdict delete only that `photo_key`'s objects.
-- **Admin, missing.** Benches with `missing` true appear in the review queue with:
-  - "Mark as gone": sets status to `gone` and deletes the bench's missing reports, only if the bench is still `published` and its missing revision (count of missing reports and newest `created_at`) still matches what the admin saw. Otherwise nothing changes and the admin is told to reload.
-  - "Clear flag": deletes the bench's missing reports, with the same revision check.
-- **Admin, visit photos.** Held visit photos (`photo_status = 'pending'` with a `moderation_reason`) can be approved or rejected. Any published visit photo can be removed by an admin from the bench drawer, and from reported benches in the queue.
+- **Stale updates.** Every photo update is keyed by `photo_key` (fresh per upload, so it names one upload) and requires the state the actor expected:
+
+  | Intent | Requires |
+  |---|---|
+  | Automated clean or hold verdict | `photo_status = 'pending' AND moderation_reason IS NULL` (as v1's `applyModeration`) |
+  | Automated unsafe verdict | the key only: unsafe always rejects its own upload, even over an approval made during the check (v1 decision 56) |
+  | Admin approve or reject | `photo_status = 'pending'` |
+  | Admin remove | `photo_status = 'published'` |
+
+  If the row no longer matches, nothing changes; admin actions return 409 and the admin is told to reload. R2 deletions delete only that `photo_key`'s objects.
+- **Admin, missing.** Benches with `missing` true appear in the review queue. Their revision is the bench's missing report ids in sorted order, joined; it is read in the same transaction as the queue evidence shown. Both actions run as one batch, require the bench to still be `published`, at or over the threshold, and with a matching revision, and otherwise return 409:
+  - "Mark as gone": sets status to `gone` and deletes the bench's missing reports.
+  - "Clear flag": deletes the bench's missing reports.
+- **Admin, visit photos.** The queue lists every visit photo with `photo_status = 'pending'`, both held ones (with a reason) and undecided ones (reason NULL, for example when the worker stopped before writing the verdict), as v1 lists undecided benches. Admins approve or reject them. Any published visit photo can be removed by an admin from the bench drawer, which for admins lists all visits with no cap and also opens for `gone` benches, and from reported benches in the queue.
+- **Banning a visitor** from a visit photo card resolves the visitor through the held upload in one query (`visits` joined to `users` by `photo_key`), then reuses v1's subject-based ban, including its refusal to ban an admin.
 - **Privacy.** Public visit data is the visitor's display name, the month and year of the visit, and the published photo. Exact timestamps, user ids, other users' moderation reasons and keys of unpublished photos are never exposed.
 
 ## Endpoints
 
-All writes call `requireSameOrigin` and `requireUser`, as v1's routes do.
+Guards: every mutation calls `requireSameOrigin`. Visit submission and flagging call `requireUser` (suspended users get 403). Removing your own visit uses a signed-in check that allows suspended users and returns JSON 401 when signed out. Admin actions call `requireAdmin`. Each resource route answers only its listed methods and returns 405 otherwise. New routes are registered in `app/routes.ts`.
 
 | Route | File | Access | Purpose |
 |---|---|---|---|
@@ -117,7 +129,7 @@ All writes call `requireSameOrigin` and `requireUser`, as v1's routes do.
 
 Admin operations (approve, reject or remove a visit photo; mark gone; clear flag) are actions on `/admin`, like v1's. The drawer's "Remove photo" posts to the `/admin` action too.
 
-**Bench detail response.** Public fields: note, owner display name, month added, original photo key, `visitCount`, `lastVisited`, `missingCount`, and `visits`: the 20 most recent visits by `visited_at`, each with the visitor's display name, the visit month, and the photo key only if the photo is `published`. Older visits are not returned. For a signed-in caller, two more fields: `myVisit` (month, photo key if any, photo status and moderation reason) or null, and `iFlaggedMissing` (bool). For an admin, each returned visit with a published photo also carries an opaque `visitRef` (bench id and visitor id are not exposed to others; the ref is only sent to admins). No user ids are sent to non-admins.
+**Bench detail response.** Public fields: note, owner display name, month added, original photo key, `visitCount`, `lastVisited`, `missingCount`, and `visits`: the 20 most recent visits by `visited_at`, each with the visitor's display name, the visit month, and the photo key only if the photo is `published`. Older visits are not returned. For a signed-in caller, two more fields: `myVisit` (month, photo key if any, photo status and moderation reason) or null, and `iFlaggedMissing` (bool). For an admin, the response lists all visits (no cap) and is also returned for `gone` benches; admin actions identify a visit photo by its `photo_key`, which every admin action re-checks under `requireAdmin`. No user ids are sent to anyone.
 
 **Photo access** (`canViewPhoto` grows a visit branch):
 
@@ -144,12 +156,12 @@ Unknown keys stay a 404 with `no-store`, as v1. All responses keep `Content-Type
 | not a bench, people or number plates, or a check failed | Stays `pending` with the reason; appears in the admin queue |
 | otherwise | `published` |
 
-The visit counts from step 4, whatever the verdict. A visit submission without a photo skips steps 2, 3, 5 and the object writes: it upserts the visit (`visited_at = now`, photo fields untouched) and clears missing reports in one guarded batch.
+The visit counts from step 4, whatever the verdict. If writing the verdict fails after step 4 succeeded, the visit, objects and slot are kept and the photo stays `pending` with no reason, so it appears in the admin queue; the visitor is told it is waiting for review. The shared moderation result is typed to the three moderation outcomes (`pending`, `published`, `rejected`), never `BenchStatus`, so `gone` cannot become a photo status. A visit submission without a photo skips steps 2, 3, 5 and the object writes: it upserts the visit (`visited_at = now`, photo fields untouched) and clears missing reports in one guarded batch.
 
 ## UI
 
-- **Map** (`home.tsx`, `bench-map.tsx`). Benches with `missing` true get a grey, slightly faded marker.
-- **Bench drawer** (`home.tsx`). Opening a bench fetches `GET /api/benches/:id`.
+- **Map** (`home.tsx`, `bench-map.tsx`). Benches with `missing` true get a grey, slightly faded marker. The map keeps its loaded-area cache (decision 48), so after a visit, flag or admin action the client updates that bench's feature in place from the action's response (`visitCount`, `lastVisited`, `missing`), or removes it when the bench is no longer published.
+- **Bench drawer** (`home.tsx`). Opening a bench fetches `GET /api/benches/:id`. Responses for a bench that is no longer selected are ignored, as v1 does for reports. A 404 closes the drawer and removes the marker.
   - Under the main photo, a row of thumbnails of published visit photos. Tapping one shows it in place of the main photo.
   - Meta line: "Added by Ada, November 2026 · Visited by 4, last in March 2026" (the visit part is omitted when there are none).
   - When `missing`: a warning alert, "Reported missing by N people".
@@ -157,7 +169,8 @@ The visit counts from step 4, whatever the verdict. A visit submission without a
   - Signed in, visited: "Visited, December 2026" with a menu: *Visited again* (photo-less submission), *Update photo* (opens the sheet), *Remove visit*. If the user's own photo is pending or rejected, its status and reason are shown here.
   - Signed in: ghost button **"Bench missing?"** with a confirmation dialog; afterwards it reads "Thanks, flagged as missing". The v1 report form stays; it covers the bench's visit photos too, and users can mention a photo in the reason.
   - Admin: each visit photo, when shown large, has "Remove photo" with confirmation.
-- **`/me`.** Tabs: **Added** (the v1 list, with a `gone` badge "No longer there") and **Visited** (bench thumbnail, visit month, and a photo status badge when the visit has a photo). Each visited row can remove the visit.
+- **`/me`.** Tabs: **Added** (the v1 list, with a `gone` badge "No longer there") and **Visited** (bench thumbnail, visit month, and a photo status badge when the visit has a photo). The bench thumbnail key is sent only when the caller may view that photo; otherwise the row shows a placeholder and "No longer on the map". Each visited row can remove the visit, whatever the bench's status. The display-name note on `/me` mentions that visits show the name too.
+- **`/add`.** The daily-limit copy says the 20 a day covers bench and visit photos.
 - **`/admin`.** New card kinds alongside v1's held and reported benches:
   - **Held visit photo**: photo with thumbnail inset (as v1), visitor name, reason. Approve or Reject the photo; Ban the visitor.
   - **Flagged as missing**: bench photo, number of reports, month of last visit. Mark as gone, or Clear flag.
@@ -177,7 +190,9 @@ Server modules take their dependencies as arguments, as in v1, and are framework
 | Bench repository (changed) | `app/.server/benches.ts` | Derived fields in the bbox query; bench detail projection |
 | Photo access (changed) | `app/.server/access.ts` | Visit lookup and the access table; one-day cache |
 | Lifecycle (changed) | `app/.server/lifecycle.ts` | Changes to v1 items 3 to 5; visit photo approve, reject and remove |
-| Types (changed) | `app/.server/types.ts` | `gone` status; `Visit`, `VisitPhotoStatus` |
+| Types (changed) | `app/.server/types.ts` | `gone` status; `ModerationStatus` (`pending`, `published`, `rejected`) used by `decide` and the shared check; `Visit`, `VisitPhotoStatus` |
+| Bench upload (changed) | `app/.server/upload.ts`, `app/routes/add.tsx` | Messages and result types use `ModerationStatus`; the "someone decided meanwhile" fallback maps `gone` to a sensible message |
+| Routes (changed) | `app/routes.ts` | Register the three new resource routes |
 
 ## Error handling
 
@@ -215,7 +230,15 @@ Integration tests in the Workers runtime (local D1 and R2, fake moderator), one 
 - ban removes the user's visits, visit photo objects and missing reports, and leaves other people's visits
 - mark-as-gone hides the bench from the bbox query; mark-as-gone with a stale revision changes nothing
 - bench detail exposes no user ids, timestamps or unpublished photo keys of other users
-- derived fields (`visitCount`, `lastVisited`, `missingCount`, `missing`) against seeded rows
+- derived fields (`visitCount`, `lastVisited`, `missingCount`, `missing`) against seeded rows; existing bbox tests updated for the new fields
+- two concurrent photo replacements, and a replacement racing a removal, leave no orphaned or wrongly deleted objects (using the proxy approach in `test/lifecycle.test.ts`)
+- admin approve, reject and remove each refuse a photo in the wrong state (409); a stale missing revision, including one whose count and newest time repeat, is refused
+- an undecided pending visit photo (verdict write failed) appears in the queue
+- admins can list and remove the 21st visit's photo and a photo on a gone bench
+- `/me` never sends the photo key of a bench the caller cannot view
+- schema: every valid and invalid `photo_key` / `photo_status` combination against the `CHECK`
+- route guards: cross-origin, signed-out, suspended and non-admin requests, unsupported methods, the multipart cap without `Content-Length`, duplicate flag versus ineligible bench
+- browser: a visit clears the faded marker immediately; switching benches quickly never shows the wrong drawer
 
 Existing tests must keep passing; tests whose expectations change (cache header, `BenchStatus`) are updated. The pages are checked in a real browser with a locally inserted session and the fake moderator, as v1 was. `docs/architecture.md` and `docs/decision-log.md` are updated to describe visits.
 
