@@ -1423,22 +1423,23 @@ export async function missingRevision(db: D1Database, benchId: string): Promise<
 	return row?.revision ?? '';
 }
 
-/** Marks a bench this call has claimed, as `approveBench` does. Never left behind: the same batch clears it. */
-const MARKING_GONE = 'Being marked as gone.';
-
 /**
  * "Mark as gone": the bench leaves the map and its flags go, in one transaction, only as the admin saw it. The bench
- * is claimed first; the delete and the status change only act on a bench this call claimed, so a bench that was
- * already gone or has changed keeps its flags.
+ * is claimed first with a marker unique to this call; the delete and the status change only act on a bench holding
+ * that marker, so a bench that was already gone or has changed keeps its flags, whatever reason it held before.
+ * The marker never outlives the batch: the status change clears it.
  */
 export async function markGone(db: D1Database, benchId: string, revision: string): Promise<boolean> {
+	const marker = `marking-gone:${crypto.randomUUID()}`;
 	const claimed = "status = 'published' AND moderation_reason = ?2";
 	const results = await db.batch([
 		db
 			.prepare(`UPDATE benches AS b SET moderation_reason = ?4 WHERE b.id = ?1 AND ${STILL_AS_SEEN}`)
-			.bind(benchId, revision, MISSING_THRESHOLD, MARKING_GONE),
-		db.prepare(`DELETE FROM missing_reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND ${claimed})`).bind(benchId, MARKING_GONE),
-		db.prepare(`UPDATE benches SET status = 'gone', moderation_reason = NULL WHERE id = ?1 AND ${claimed}`).bind(benchId, MARKING_GONE)
+			.bind(benchId, revision, MISSING_THRESHOLD, marker),
+		db
+			.prepare(`DELETE FROM missing_reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND ${claimed})`)
+			.bind(benchId, marker),
+		db.prepare(`UPDATE benches SET status = 'gone', moderation_reason = NULL WHERE id = ?1 AND ${claimed}`).bind(benchId, marker)
 	]);
 	return results[2].meta.changes > 0;
 }

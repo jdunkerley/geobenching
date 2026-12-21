@@ -124,11 +124,12 @@ async function applyOutcome(deps: VisitDeps, photoKey: string, outcome: CheckRes
 	try {
 		if (outcome.status === 'rejected') {
 			// Unsafe always rejects its own upload, even over an approval made during the check. If the row has
-			// moved on to another key, no row references this one and deleting its objects is still right.
+			// moved on to another key, no row references this one and deleting its objects is still right, but the
+			// visitor is told the photo was replaced or removed rather than given a verdict on a photo no longer shown.
 			const reason = outcome.reason ?? MESSAGES.rejected;
-			await markVisitPhotoRejected(deps.db, photoKey, reason, 'any');
+			const marked = await markVisitPhotoRejected(deps.db, photoKey, reason, 'any');
 			await tryDeletePhotos(deps.bucket, photoKey);
-			return { status: 'rejected', message: reason };
+			return { status: 'rejected', message: marked ? reason : REPLACED };
 		}
 		if (await applyVisitVerdict(deps.db, photoKey, outcome.status, outcome.reason)) {
 			return { status: outcome.status, message: outcome.reason ?? MESSAGES[outcome.status] };
