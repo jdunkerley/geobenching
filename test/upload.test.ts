@@ -5,6 +5,7 @@ import { banUser, rejectBench } from '../app/.server/lifecycle';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
+import { queueRevision } from '../app/.server/reports';
 import { subjectKeyOfUser } from '../app/.server/subject';
 import type { Moderator, Verdict } from '../app/.server/types';
 import { createBench, type UploadInput } from '../app/.server/upload';
@@ -267,7 +268,8 @@ describe('createBench', () => {
 	it('keeps an admin rejection made while the check was still running', async () => {
 		const user = await makeUser();
 		const moderator = slowModerator(async () => {
-			await rejectBench(env.DB, env.PHOTOS, (await onlyBenchOf(user.id)).id);
+			const { id } = await onlyBenchOf(user.id);
+			expect(await rejectBench(env.DB, env.PHOTOS, id, await queueRevision(env.DB, id))).toBe(true);
 		});
 		const result = await createBench(deps(moderator), user, input());
 		if (result.kind !== 'created') throw new Error(result.message);
