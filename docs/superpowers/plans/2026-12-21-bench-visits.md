@@ -5236,7 +5236,8 @@ export function BenchDrawer({
     const res = await fetch(`/api/benches/${id}/visit`, {
       method: "DELETE",
     }).catch(() => null);
-    if (res?.ok) await load(id);
+    // reload() goes through load(), which always tells the map, and shows "Try again" if the bench cannot be read.
+    if (res?.ok) await reload(id);
     if (openId.current !== id) return;
     setBusy(false);
     setNotice(
