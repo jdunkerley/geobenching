@@ -1,9 +1,9 @@
 import { applyModeration, getBench, insertBench, setBenchStatus } from './benches';
 import { sanitiseJpeg } from './jpeg';
-import { combineVerdicts, decide } from './moderation/decide';
+import { checkImages } from './moderation/check';
 import { deletePhotos, putPhoto } from './photos';
 import { releaseUpload, reserveUpload } from './ratelimit';
-import type { BenchStatus, Moderator, User, Verdict } from './types';
+import type { ModerationStatus, Moderator, User } from './types';
 
 export const LIMITS = {
 	mainBytes: 1_500_000,
@@ -29,7 +29,7 @@ export interface UploadInput {
 }
 
 export type UploadResult =
-	| { kind: 'created'; benchId: string; status: BenchStatus; message: string }
+	| { kind: 'created'; benchId: string; status: ModerationStatus; message: string }
 	| { kind: 'error'; httpStatus: 400 | 403 | 429 | 500; message: string; resetAt?: number };
 
 const NO_ACCOUNT: UploadResult = { kind: 'error', httpStatus: 403, message: 'Your account cannot add benches.' };
@@ -39,11 +39,14 @@ const roundCoordinate = (degrees: number) => Math.round(degrees * 100_000) / 100
 
 const bad = (message: string): UploadResult => ({ kind: 'error', httpStatus: 400, message });
 
-const MESSAGES: Record<BenchStatus, string> = {
+const MESSAGES: Record<ModerationStatus, string> = {
 	published: 'Your bench is on the map.',
 	pending: 'Your bench is waiting for review.',
 	rejected: 'Your photo was not accepted.'
 };
+
+/** An admin marked the bench gone while its check was still running. Practically unreachable, but typed. */
+const GONE_MESSAGE = 'This bench is no longer on the map.';
 
 export async function createBench(deps: UploadDeps, user: User, input: UploadInput): Promise<UploadResult> {
 	const now = (deps.now ?? Date.now)();
@@ -105,7 +108,7 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 		return abandon(NOT_SAVED);
 	}
 
-	const outcome = await moderate(deps.moderator, main.bytes, thumb.bytes);
+	const outcome = await checkImages(deps.moderator, main.bytes, thumb.bytes);
 
 	if (outcome.status === 'rejected') {
 		// An unsafe verdict always wins, even over a decision made while the check was running.
@@ -123,31 +126,7 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	}
 
 	// Someone decided while the check was running (an admin, a ban, or the owner deleted it): their decision stands.
-	const current = await getBench(deps.db, benchId);
-	const status = current?.status ?? 'rejected';
-	return { kind: 'created', benchId, status, message: MESSAGES[status] };
-}
-
-/**
- * Checks both images. Any unsafe verdict rejects, even if the other check failed. Otherwise a failed check
- * holds the bench for review, and only two clean verdicts publish it.
- */
-async function moderate(
-	moderator: Moderator,
-	main: Uint8Array,
-	thumb: Uint8Array
-): Promise<{ status: BenchStatus; reason: string | null }> {
-	const settled = await Promise.allSettled([moderator.moderate(main), moderator.moderate(thumb)]);
-	const verdicts: Verdict[] = [];
-	for (const result of settled) {
-		if (result.status === 'fulfilled') verdicts.push(result.value);
-		else console.error('Moderation failed', result.reason);
-	}
-	const unsafe = verdicts.find((v) => v.unsafe);
-	if (unsafe) return decide(unsafe);
-	const [first, second] = verdicts;
-	if (!first || !second) {
-		return { status: 'pending', reason: 'The automated check was unavailable, so it is waiting for review.' };
-	}
-	return decide(combineVerdicts(first, second));
+	const current = (await getBench(deps.db, benchId))?.status ?? 'rejected';
+	if (current === 'gone') return { kind: 'created', benchId, status: 'rejected', message: GONE_MESSAGE };
+	return { kind: 'created', benchId, status: current, message: MESSAGES[current] };
 }

@@ -3,9 +3,14 @@ import { getPhoto } from './photos';
 import type { Bench, PhotoSize, User } from './types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** One day, so a photo that is taken down leaves browser caches within a day. */
+const PUBLIC_CACHE = 'public, max-age=86400';
+const PRIVATE_CACHE = 'private, no-store';
+
+const isPublicBench = (status: Bench['status']) => status === 'published' || status === 'gone';
 
 export function canViewPhoto(bench: Pick<Bench, 'status' | 'userId'>, viewer: User | null): boolean {
-	if (bench.status === 'published') return true;
+	if (isPublicBench(bench.status)) return true;
 	if (bench.status === 'pending') {
 		return viewer !== null && (viewer.id === bench.userId || viewer.role === 'admin');
 	}
@@ -24,7 +29,7 @@ export async function servePhoto(db: D1Database, bucket: R2Bucket, viewer: User 
 		headers: {
 			'content-type': 'image/jpeg',
 			'x-content-type-options': 'nosniff',
-			'cache-control': bench.status === 'published' ? 'public, max-age=31536000, immutable' : 'private, no-store'
+			'cache-control': isPublicBench(bench.status) ? PUBLIC_CACHE : PRIVATE_CACHE
 		}
 	});
 }

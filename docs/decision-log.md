@@ -1,6 +1,6 @@
 # GeoBenching: decision log
 
-Last updated: 2026-11-20, after the first deploy and three rounds of council review on pull request 1.
+Last updated: 2026-12-21, while adding bench visits.
 
 Decisions are in the order they were made. Sections 1 and 2 are decisions you made or approved. Sections 3 and 4 are decisions made on your behalf while the build ran unattended; each says what it costs if it is wrong, so you can reverse any of them.
 
@@ -110,6 +110,17 @@ Review findings that were looked at and left for later are listed, with reasons,
 | 67 | `main` is protected, admins included: pull requests only, up to date, four required checks. CI now runs the tests and a migration safety check, and the deploy records a D1 Time Travel restore point before migrating (pull request 2) | CI never ran the tests, and migrations went straight to production unchecked | Every change, however small, needs a pull request and a green CI run |
 | 68 | The migration check replays each file in one transaction, exactly as Wrangler sends it, against per-migration seed data, and refuses `PRAGMA foreign_keys = OFF` | The council review of pull request 2 showed that replaying outside a transaction missed the cascade a table rebuild causes on D1, and that seed data read from `main` would lock `main` once a table was added | The check models D1 in SQLite rather than running on D1 itself |
 | 69 | Council rounds 2 and 3 on pull request 2: seeds of migrations on `main` are read from `main`, and every new migration is checked against a snapshot taken just before it, before its seed loads, with only its own allowances; a second replay validates the branch's seeds as `main` will have them; seeds may only insert. A migration may be edited only to a `SELECT 1;` "neutralised after restore" no-op, for recovery. `DEPLOY_PAUSED` stops deploys during a restore | Seed data and allowances could otherwise hide a migration's data loss, a broken seed could block every later pull request, and a restore needs a way to stop the bad migration running again | Recovering from a bad migration takes a pull request and a manual restore, in a set order |
+
+## 7. Bench visits and missing benches
+
+Spec: `superpowers/specs/2026-12-21-bench-visits-design.md`. Plan: `superpowers/plans/2026-12-21-bench-visits.md`.
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 70 | Users can record one public visit per bench, optionally with one photo of their own, on the honour system; two "missing" flags from different users mark a bench "May be missing"; a visit clears the flags; an admin can mark a bench `gone` | Shows which benches are still enjoyed and which may have gone, without location checks | A visit proves nothing; anyone signed in can raise or clear flags |
+| 71 | Published photos are cached for one day instead of one year | A photo that was taken down stayed in browser caches for a year | More photo requests reach the Worker |
+| 72 | Bench status gains `gone`; the outcome of a check has its own type, `ModerationStatus`, so `gone` can never become a photo status | Visit photos reuse the bench moderation code | None |
+| 73 | A bench upload whose bench is marked gone while its check runs is reported as not accepted: "This bench is no longer on the map." | Needs an approval, two flags and an admin decision within one check, but the type must still say something | The add page shows "Photo not accepted" in that case |
 
 
 ## Outstanding: needs you

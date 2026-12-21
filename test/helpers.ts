@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
-import type { Role, User } from '../app/.server/types';
+import { insertBench, setBenchStatus } from '../app/.server/benches';
+import type { BenchStatus, Role, User } from '../app/.server/types';
 
 export async function makeUser(overrides: Partial<{ role: Role; banned: boolean; displayName: string }> = {}): Promise<User> {
 	const user: User = {
@@ -53,4 +54,14 @@ export function buildJpeg(
 	out.fill(0x55, head.length, head.length + (opts.pad ?? 0));
 	out.set(tail, head.length + (opts.pad ?? 0));
 	return out;
+}
+
+/** A bench row in the given status, with no photo objects in R2. Created 2026-11-19 at lat 1, lng 1. */
+export async function makeBench(status: BenchStatus = 'published', owner?: User): Promise<{ id: string; photoKey: string; owner: User }> {
+	const user = owner ?? (await makeUser({ displayName: 'Owner' }));
+	const id = crypto.randomUUID();
+	const photoKey = crypto.randomUUID();
+	await insertBench(env.DB, { id, userId: user.id, lat: 1, lng: 1, note: 'A bench', photoKey, now: Date.UTC(2026, 10, 19) });
+	if (status !== 'pending') await setBenchStatus(env.DB, id, status, null);
+	return { id, photoKey, owner: user };
 }

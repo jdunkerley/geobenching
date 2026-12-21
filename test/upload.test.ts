@@ -309,6 +309,15 @@ describe('createBench', () => {
 		expect(result).toMatchObject({ kind: 'created', status: 'rejected' });
 	});
 
+	it('reports a bench an admin marked gone during the check as no longer on the map', async () => {
+		const user = await makeUser();
+		const moderator = slowModerator(async () => {
+			await env.DB.prepare("UPDATE benches SET status = 'gone' WHERE user_id = ?").bind(user.id).run();
+		});
+		const result = await createBench(deps(moderator), user, input());
+		expect(result).toMatchObject({ kind: 'created', status: 'rejected', message: 'This bench is no longer on the map.' });
+	});
+
 	it('rejects when one image is unsafe even though the other check failed', async () => {
 		for (const moderator of [
 			splitModerator(new Error('timed out'), { ...CLEAN, unsafe: true }),
