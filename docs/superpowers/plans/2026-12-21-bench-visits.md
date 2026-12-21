@@ -3846,3 +3846,2331 @@ git push -u origin visits/5-lifecycle
 Open a PR into `main` titled "Bench visits 5/7: lifecycle and admin actions". Body: the deletion and ban changes, the new admin intents and their stale checks, a note that the queue cards arrive in 7/7, and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
 
 ---
+
+### Task 6: Map markers and the bench drawer
+
+Faded grey markers for benches reported missing, in-place marker updates, and a drawer that loads the bench detail and lets signed-in users visit, update their photo, remove their visit, flag the bench and report it. Admins can remove a visit photo from the drawer. There is no browser test runner in this repo, so the pure copy helper gets a unit test and the pages are checked by hand as in v1 ("Local browser check").
+
+**Files:**
+- Modify: `app/lib/format.ts`
+- Create: `app/components/confirm-dialog.tsx`
+- Modify: `app/components/bench-map.tsx`
+- Create: `app/components/bench-drawer.tsx`
+- Modify: `app/routes/home.tsx`
+- Test: `test/format.test.ts` (new)
+- Docs: `docs/architecture.md`, `docs/decision-log.md`
+
+**Interfaces:**
+- Consumes: Task 4 HTTP API (`GET /api/benches/:id` → `BenchDetail`; `POST /api/benches/:id/visit` → `{ photo, detail }` or `{ message, resetAt }`; `DELETE` → 204; `POST /api/benches/:id/missing` → `{ outcome, detail }`; bbox features with `visitCount`, `lastVisited`, `missing`); Task 5 `/admin` intent `removeVisitPhoto` with `photoKey`; types `BenchDetail`, `PublicVisit` from `~/.server/benches` (type-only imports).
+- Produces:
+  - `describeBench(b: { displayName: string; added: string; visitCount: number; lastVisited: string | null }): string` in `app/lib/format.ts`
+  - `ConfirmDialog({ trigger, title, description, action, onConfirm, tone? })` in `app/components/confirm-dialog.tsx` (Task 7 reuses it)
+  - `BenchSummary` gains `visitCount`, `lastVisited`, `missing`; `BenchCounts`; `BenchMapHandle { updateBench(id, counts | null) }`; `BenchMap` takes `ref?: React.Ref<BenchMapHandle>`
+  - `BenchDrawer({ bench, onClose, onChanged })` in `app/components/bench-drawer.tsx`
+
+- [ ] **Step 1: Write the failing copy test**
+
+Create `test/format.test.ts`:
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { describeBench, formatMonth } from '../app/lib/format';
+
+describe('bench copy', () => {
+	it('formats a month in UK English', () => {
+		expect(formatMonth('2026-11')).toBe('November 2026');
+	});
+
+	it('mentions visits only once someone has visited', () => {
+		const bench = { displayName: 'Ada', added: '2026-11', visitCount: 0, lastVisited: null };
+		expect(describeBench(bench)).toBe('Added by Ada, November 2026');
+		expect(describeBench({ ...bench, visitCount: 4, lastVisited: '2027-03' })).toBe(
+			'Added by Ada, November 2026 · Visited by 4, last in March 2027'
+		);
+	});
+});
+```
+
+Run: `npx vitest run test/format.test.ts`
+Expected: FAIL, `describeBench` is not exported.
+
+- [ ] **Step 2: Add the copy helper**
+
+Append to `app/lib/format.ts`:
+
+```ts
+/** "Added by Ada, November 2026 · Visited by 4, last in March 2027". The visit part only once someone has visited. */
+export function describeBench(b: {
+  displayName: string;
+  added: string;
+  visitCount: number;
+  lastVisited: string | null;
+}): string {
+  const added = `Added by ${b.displayName}, ${formatMonth(b.added)}`;
+  if (b.visitCount === 0 || !b.lastVisited) return added;
+  return `${added} · Visited by ${b.visitCount}, last in ${formatMonth(b.lastVisited)}`;
+}
+```
+
+Run: `npx vitest run test/format.test.ts`
+Expected: 2 tests PASS.
+
+- [ ] **Step 3: Add the shared confirmation dialog**
+
+Create `app/components/confirm-dialog.tsx`:
+
+```tsx
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "~/components/ui/alert-dialog";
+import { Button } from "~/components/ui/button";
+
+/** Asks before an action. `tone` "destructive" (the default) is for deletions. */
+export function ConfirmDialog({
+  trigger,
+  title,
+  description,
+  action,
+  onConfirm,
+  tone = "destructive",
+}: {
+  trigger: React.ReactElement;
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => void;
+  tone?: "default" | "destructive";
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={trigger} />
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            Cancel
+          </AlertDialogClose>
+          <AlertDialogClose
+            render={
+              <Button variant={tone === "destructive" ? "destructive" : "default"} />
+            }
+            onClick={onConfirm}
+          >
+            {action}
+          </AlertDialogClose>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+```
+
+- [ ] **Step 4: Teach the map about counts, missing benches and in-place updates**
+
+Replace `app/components/bench-map.tsx` with (changes from v1: the `BenchSummary` fields, `BenchCounts`, `BenchMapHandle`, the `ref` prop, the `current` collection kept for in-place updates, the grey faded paint for missing benches, and the new properties read on click):
+
+```tsx
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type {
+  GeoJSONSource,
+  Map as MlMap,
+  StyleSpecification,
+} from "maplibre-gl";
+import {
+  type Box,
+  contains,
+  formatBox,
+  paddedBox,
+  visibleBox,
+} from "~/lib/bbox";
+import { collapseAttribution, loadMapLibre, STYLE_URL } from "~/lib/maplibre";
+
+export interface BenchSummary {
+  id: string;
+  note: string | null;
+  displayName: string;
+  added: string;
+  photoKey: string;
+  visitCount: number;
+  lastVisited: string | null;
+  missing: boolean;
+}
+
+/** The fields of a bench that a visit, a flag or an admin action can change. */
+export type BenchCounts = Pick<
+  BenchSummary,
+  "visitCount" | "lastVisited" | "missing"
+>;
+
+export interface BenchMapHandle {
+  /** Changes one loaded bench in place, or removes it (null), without asking the server again. */
+  updateBench(id: string, counts: BenchCounts | null): void;
+}
+
+type BenchFeature = {
+  type: "Feature";
+  geometry: { type: "Point"; coordinates: [number, number] };
+  properties: BenchSummary;
+};
+type BenchCollection = { type: "FeatureCollection"; features: BenchFeature[] };
+
+// Map layers cannot read CSS variables. This is emerald-700, the same colour as --primary.
+const GREEN = "#047857";
+/** Benches reported missing: gray-400, drawn faded. */
+const GREY = "#9ca3af";
+const BLANK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [
+    {
+      id: "background",
+      type: "background",
+      paint: { "background-color": "#e9ecef" },
+    },
+  ],
+};
+const EMPTY: BenchCollection = { type: "FeatureCollection", features: [] };
+/** The most benches `/api/benches` returns for one box. */
+const MAX_FEATURES = 2000;
+const selectedFilter = (id: string | null) =>
+  ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
+
+export function BenchMap({
+  selectedId,
+  onSelect,
+  initialCentre,
+  ref,
+}: {
+  selectedId: string | null;
+  onSelect: (bench: BenchSummary) => void;
+  /** Where to open instead of the UK view, for example a bench just added. Read once, when the map is created. */
+  initialCentre?: { lat: number; lng: number } | null;
+  ref?: React.Ref<BenchMapHandle>;
+}) {
+  const initialCentreRef = useRef(initialCentre);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const onSelectRef = useRef(onSelect);
+  const selectedIdRef = useRef(selectedId);
+  const updateRef = useRef<BenchMapHandle["updateBench"]>(() => {});
+  onSelectRef.current = onSelect;
+  selectedIdRef.current = selectedId;
+  const [baseMapFailed, setBaseMapFailed] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
+
+  useImperativeHandle(
+    ref,
+    () => ({ updateBench: (id, counts) => updateRef.current(id, counts) }),
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let map: MlMap | undefined;
+    let inflight: AbortController | undefined;
+
+    (async () => {
+      const centre = initialCentreRef.current;
+      let lib: typeof import("maplibre-gl");
+      let m: MlMap;
+      try {
+        lib = await loadMapLibre();
+        if (cancelled || !containerRef.current) return;
+        // Throws when the browser cannot provide WebGL, before any map error handler exists.
+        m = new lib.Map({
+          container: containerRef.current,
+          style: STYLE_URL,
+          center: centre ? [centre.lng, centre.lat] : [-2, 54],
+          zoom: centre ? 16 : 5,
+          attributionControl: { compact: true },
+        });
+      } catch {
+        if (!cancelled) setMapFailed(true);
+        return;
+      }
+      map = m;
+      mapRef.current = m;
+      collapseAttribution(m);
+      m.addControl(
+        new lib.GeolocateControl({
+          positionOptions: { enableHighAccuracy: true },
+        }),
+        "bottom-left",
+      );
+
+      let styleReady = false;
+      let failed = false;
+      m.on("error", () => {
+        // Tile-level errors after the style has loaded are ignored; only a missing style is a base-map failure.
+        if (styleReady) return;
+        failed = true;
+        setBaseMapFailed(true);
+        m.setStyle(BLANK_STYLE);
+      });
+
+      // The last box loaded and how many benches it held. A view inside it needs no new request,
+      // unless the response was cut off at the server's limit.
+      let loaded: { box: Box; count: number } | null = null;
+      // What the map is showing, so one bench can be changed in place after a visit, a flag or an admin action.
+      let current: BenchCollection = EMPTY;
+      const show = (data: BenchCollection) => {
+        current = data;
+        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(data);
+      };
+      updateRef.current = (id, counts) =>
+        show({
+          ...current,
+          features: counts
+            ? current.features.map((f) =>
+                f.properties.id === id
+                  ? { ...f, properties: { ...f.properties, ...counts } }
+                  : f,
+              )
+            : current.features.filter((f) => f.properties.id !== id),
+        });
+
+      const refresh = async () => {
+        const b = m.getBounds();
+        const bounds = {
+          west: b.getWest(),
+          south: b.getSouth(),
+          east: b.getEast(),
+          north: b.getNorth(),
+        };
+        if (
+          loaded &&
+          loaded.count < MAX_FEATURES &&
+          contains(loaded.box, visibleBox(bounds))
+        ) {
+          // Back inside the loaded area: a request started for a view we have left must not replace its benches.
+          inflight?.abort();
+          return;
+        }
+        const box = paddedBox(bounds);
+        inflight?.abort();
+        const controller = new AbortController();
+        inflight = controller;
+        try {
+          const res = await fetch(`/api/benches?bbox=${formatBox(box)}`, {
+            signal: controller.signal,
+          });
+          if (!res.ok) return;
+          const data: { features?: unknown } = await res.json();
+          if (cancelled || controller.signal.aborted) return;
+          const features = Array.isArray(data?.features);
+          show(features ? (data as BenchCollection) : EMPTY);
+          loaded = {
+            box,
+            count: features ? (data as BenchCollection).features.length : MAX_FEATURES,
+          };
+        } catch {
+          // Aborted, offline or malformed: keep showing the benches already on the map.
+        }
+      };
+
+      m.on("style.load", () => {
+        styleReady = true;
+        m.addSource("benches", {
+          type: "geojson",
+          data: EMPTY,
+          cluster: true,
+          clusterRadius: 40,
+          clusterMaxZoom: 14,
+        });
+        m.addLayer({
+          id: "clusters",
+          type: "circle",
+          source: "benches",
+          filter: ["has", "point_count"],
+          paint: {
+            "circle-color": GREEN,
+            "circle-opacity": 0.85,
+            "circle-radius": [
+              "step",
+              ["get", "point_count"],
+              16,
+              10,
+              20,
+              50,
+              26,
+            ],
+          },
+        });
+        if (!failed) {
+          m.addLayer({
+            id: "cluster-count",
+            type: "symbol",
+            source: "benches",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["get", "point_count_abbreviated"],
+              "text-size": 13,
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+        }
+        m.addLayer({
+          id: "bench-selected",
+          type: "circle",
+          source: "benches",
+          filter: selectedFilter(selectedIdRef.current),
+          paint: {
+            "circle-color": GREEN,
+            "circle-opacity": 0.3,
+            "circle-radius": 22,
+          },
+        });
+        m.addLayer({
+          id: "bench",
+          type: "circle",
+          source: "benches",
+          filter: ["!", ["has", "point_count"]],
+          paint: {
+            // A bench reported missing by two or more people is grey and faded.
+            "circle-color": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              GREY,
+              GREEN,
+            ],
+            "circle-opacity": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              0.6,
+              1,
+            ],
+            "circle-stroke-opacity": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              0.6,
+              1,
+            ],
+            "circle-radius": 11,
+            "circle-stroke-width": 3,
+            "circle-stroke-color": "#ffffff",
+          },
+        });
+        // A new style starts with an empty source, so whatever was loaded before is gone.
+        loaded = null;
+        current = EMPTY;
+        refresh();
+      });
+
+      m.on("moveend", refresh);
+
+      m.on("click", "clusters", async (event) => {
+        const feature = event.features?.[0];
+        if (!feature) return;
+        try {
+          const source = m.getSource("benches") as GeoJSONSource;
+          const zoom = await source.getClusterExpansionZoom(
+            feature.properties.cluster_id,
+          );
+          m.easeTo({
+            center: (feature.geometry as { coordinates: number[] })
+              .coordinates as [number, number],
+            zoom,
+          });
+        } catch {
+          // The map was removed or the cluster no longer exists; nothing to zoom to.
+        }
+      });
+
+      m.on("click", "bench", (event) => {
+        const p = event.features?.[0]?.properties;
+        if (!p) return;
+        onSelectRef.current({
+          id: String(p.id),
+          note: typeof p.note === "string" ? p.note : null,
+          displayName: String(p.displayName),
+          added: String(p.added),
+          photoKey: String(p.photoKey),
+          visitCount: Number(p.visitCount ?? 0),
+          // Null properties are dropped by the map, so a missing value means no visits yet.
+          lastVisited: typeof p.lastVisited === "string" ? p.lastVisited : null,
+          missing: p.missing === true,
+        });
+      });
+
+      for (const layer of ["clusters", "bench"]) {
+        m.on(
+          "mouseenter",
+          layer,
+          () => (m.getCanvas().style.cursor = "pointer"),
+        );
+        m.on("mouseleave", layer, () => (m.getCanvas().style.cursor = ""));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      inflight?.abort();
+      updateRef.current = () => {};
+      map?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map?.getLayer("bench-selected"))
+      map.setFilter("bench-selected", selectedFilter(selectedId));
+  }, [selectedId]);
+
+  return (
+    <>
+      {mapFailed && (
+        <p className="absolute inset-x-3 top-20 z-10 mx-auto max-w-md rounded-xl border bg-background px-3 py-2 text-center text-sm shadow-md">
+          The map could not be shown in this browser.
+        </p>
+      )}
+      {baseMapFailed && (
+        <p className="absolute inset-x-3 top-20 z-10 mx-auto max-w-md rounded-xl border bg-background px-3 py-2 text-center text-sm shadow-md">
+          The base map is unavailable right now. Benches are still shown.
+        </p>
+      )}
+      <div ref={containerRef} className="size-full" />
+    </>
+  );
+}
+```
+
+Run: `npm run typecheck`
+Expected: no errors in `bench-map.tsx` (`home.tsx` still compiles: the new fields are only read, and `onSelect` receives the wider type).
+
+- [ ] **Step 5: Write the drawer**
+
+Create `app/components/bench-drawer.tsx`. It owns everything inside the drawer: loading the detail (ignoring responses for a bench the user has left), the visit sheet, the missing flag, the v1 report form and the admin "Remove photo".
+
+```tsx
+import {
+  CameraIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  EllipsisIcon,
+  FlagIcon,
+  MapPinOffIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFetcher } from "react-router";
+import type { BenchDetail, PublicVisit } from "~/.server/benches";
+import type { BenchSummary } from "~/components/bench-map";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Drawer,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+} from "~/components/ui/drawer";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Sheet,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetPanel,
+  SheetPopup,
+  SheetTitle,
+} from "~/components/ui/sheet";
+import { Textarea } from "~/components/ui/textarea";
+import { describeBench, formatMonth } from "~/lib/format";
+import { PhotoError, prepareImages } from "~/lib/image";
+import { useUser } from "~/lib/session";
+
+type ReportState = "closed" | "open" | "sending" | "sent" | "failed";
+type SaveResult = { ok: boolean; message: string };
+type VisitResponse = {
+  message?: string;
+  photo?: { status: string; message: string } | null;
+  detail?: BenchDetail | null;
+};
+
+const TRY_AGAIN = "Something went wrong. Please try again.";
+
+export function BenchDrawer({
+  bench,
+  onClose,
+  onChanged,
+}: {
+  /** The bench chosen on the map, or null when the drawer is closed. */
+  bench: BenchSummary | null;
+  onClose: () => void;
+  /** Fresh data for a bench after loading or changing it, or null when it is no longer available. */
+  onChanged: (id: string, detail: BenchDetail | null) => void;
+}) {
+  const user = useUser();
+  const isAdmin = user?.role === "admin";
+  const [detail, setDetail] = useState<BenchDetail | null>(null);
+  /** The visit photo shown large, or null for the bench's own photo. */
+  const [shown, setShown] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [report, setReport] = useState<ReportState>("closed");
+  const [reason, setReason] = useState("");
+  const openId = useRef<string | null>(null);
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  const removal = useFetcher<{ ok?: boolean; message?: string }>();
+  const removalFor = useRef<string | null>(null);
+  const benchId = bench?.id ?? null;
+
+  /** Takes fresh data for a bench, unless the user has since opened another one. */
+  const show = useCallback((id: string, next: BenchDetail | null) => {
+    if (openId.current !== id) return;
+    setDetail(next);
+    onChangedRef.current(id, next);
+  }, []);
+
+  const load = useCallback(
+    async (id: string, signal?: AbortSignal) => {
+      const res = await fetch(`/api/benches/${id}`, { signal }).catch(
+        () => null,
+      );
+      if (!res) return;
+      if (res.status === 404) return show(id, null);
+      if (!res.ok) return;
+      const next = (await res.json().catch(() => null)) as BenchDetail | null;
+      if (next) show(id, next);
+    },
+    [show],
+  );
+
+  useEffect(() => {
+    openId.current = benchId;
+    setDetail(null);
+    setShown(null);
+    setNotice(null);
+    setBusy(false);
+    setSheetOpen(false);
+    setReport("closed");
+    setReason("");
+    if (!benchId) return;
+    const controller = new AbortController();
+    load(benchId, controller.signal);
+    return () => controller.abort();
+  }, [benchId, load]);
+
+  // After an admin removes a visit photo, reload the bench so the photo leaves the drawer.
+  useEffect(() => {
+    const id = removalFor.current;
+    if (removal.state !== "idle" || !removal.data || !id) return;
+    removalFor.current = null;
+    if (removal.data.ok) {
+      if (openId.current === id) setShown(null);
+      load(id);
+    } else if (openId.current === id) {
+      setNotice(removal.data.message ?? "The photo could not be removed.");
+    }
+  }, [removal.state, removal.data, load]);
+
+  async function saveVisit(id: string, photo: File | null): Promise<SaveResult> {
+    const form = new FormData();
+    if (photo) {
+      const { main, thumb } = await prepareImages(photo);
+      form.set("main", main, "main.jpg");
+      form.set("thumb", thumb, "thumb.jpg");
+    }
+    const res = await fetch(`/api/benches/${id}/visit`, {
+      method: "POST",
+      body: form,
+    }).catch(() => null);
+    if (!res) return { ok: false, message: TRY_AGAIN };
+    const body = (await res.json().catch(() => ({}))) as VisitResponse;
+    if (res.status === 404) {
+      // The bench is no longer on the map: the drawer closes and the marker goes.
+      show(id, null);
+      return { ok: true, message: "" };
+    }
+    if (res.status === 429) {
+      return {
+        ok: false,
+        message:
+          "You have reached the daily limit of 20 photos. Remove the photo to save your visit without one.",
+      };
+    }
+    if (!res.ok) return { ok: false, message: body.message ?? TRY_AGAIN };
+    show(id, body.detail ?? null);
+    const message = body.photo?.message ?? "Thanks for visiting.";
+    if (openId.current === id) setNotice(message);
+    return { ok: true, message };
+  }
+
+  async function visitAgain(id: string) {
+    setBusy(true);
+    const result = await saveVisit(id, null);
+    if (openId.current !== id) return;
+    setBusy(false);
+    setNotice(result.message || null);
+  }
+
+  async function removeVisit(id: string) {
+    setBusy(true);
+    const res = await fetch(`/api/benches/${id}/visit`, {
+      method: "DELETE",
+    }).catch(() => null);
+    if (openId.current !== id) return;
+    setBusy(false);
+    if (!res?.ok) {
+      setNotice("The visit could not be removed. Please try again.");
+      return;
+    }
+    setNotice("Your visit has been removed.");
+    await load(id);
+  }
+
+  async function flagMissing(id: string) {
+    setBusy(true);
+    const res = await fetch(`/api/benches/${id}/missing`, {
+      method: "POST",
+    }).catch(() => null);
+    if (openId.current !== id) return;
+    setBusy(false);
+    if (res?.status === 404) return show(id, null);
+    if (!res?.ok) {
+      setNotice("The bench could not be flagged. Please try again.");
+      return;
+    }
+    const body = (await res.json().catch(() => ({}))) as VisitResponse;
+    show(id, body.detail ?? null);
+  }
+
+  async function sendReport(id: string) {
+    if (!reason.trim()) return;
+    setReport("sending");
+    const res = await fetch(`/api/benches/${id}/report`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).catch(() => null);
+    if (openId.current !== id) return;
+    setReport(res?.ok ? "sent" : "failed");
+  }
+
+  function removePhoto(id: string, photoKey: string) {
+    removalFor.current = id;
+    removal.submit(
+      { intent: "removeVisitPhoto", photoKey },
+      { method: "post", action: "/admin" },
+    );
+  }
+
+  const summary = detail ?? bench;
+  const visitPhotos = (detail?.visits ?? []).filter(
+    (visit): visit is PublicVisit & { photoKey: string } =>
+      visit.photoKey !== null,
+  );
+  const mine = detail?.myVisit ?? null;
+
+  return (
+    <Drawer
+      open={bench !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
+      <DrawerPopup showBar className="mx-auto max-w-lg">
+        {bench && summary && (
+          <>
+            <DrawerPanel className="flex flex-col gap-2 pt-7! pb-0!">
+              <div className="relative">
+                <img
+                  src={`/photos/${shown ?? bench.photoKey}/main`}
+                  alt={
+                    shown
+                      ? "A visitor's photo of the bench"
+                      : (bench.note ?? "A bench")
+                  }
+                  className="aspect-4/3 w-full rounded-xl bg-muted object-cover"
+                />
+                {isAdmin && shown && (
+                  <ConfirmDialog
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="destructive-outline"
+                        className="absolute end-3 bottom-3 shadow-md"
+                        disabled={removal.state !== "idle"}
+                      >
+                        <Trash2Icon />
+                        Remove photo
+                      </Button>
+                    }
+                    title="Remove this photo?"
+                    description="The visit stays, but this photo is deleted. This cannot be undone."
+                    action="Remove photo"
+                    onConfirm={() => removePhoto(bench.id, shown)}
+                  />
+                )}
+              </div>
+              {visitPhotos.length > 0 && (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  <Thumb
+                    photoKey={bench.photoKey}
+                    label="The bench photo"
+                    selected={shown === null}
+                    onClick={() => setShown(null)}
+                  />
+                  {visitPhotos.map((visit) => (
+                    <Thumb
+                      key={visit.photoKey}
+                      photoKey={visit.photoKey}
+                      label={`Photo by ${visit.displayName}, ${formatMonth(visit.month)}`}
+                      selected={shown === visit.photoKey}
+                      onClick={() => setShown(visit.photoKey)}
+                    />
+                  ))}
+                </div>
+              )}
+            </DrawerPanel>
+            <DrawerHeader>
+              <DrawerTitle>{bench.note ?? "A bench"}</DrawerTitle>
+              <DrawerDescription>{describeBench(summary)}</DrawerDescription>
+            </DrawerHeader>
+            {detail?.missing && (
+              <DrawerPanel className="py-0!">
+                <Alert variant="warning">
+                  <TriangleAlertIcon />
+                  <AlertDescription>
+                    Reported missing by {detail.missingCount} people
+                  </AlertDescription>
+                </Alert>
+              </DrawerPanel>
+            )}
+            {user && detail && (
+              <DrawerFooter>
+                <div className="flex w-full flex-col gap-3">
+                  {notice && (
+                    <p className="text-muted-foreground text-sm" role="status">
+                      {notice}
+                    </p>
+                  )}
+                  {mine ? (
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 font-medium text-sm">
+                          <CheckIcon className="size-4 text-success" />
+                          Visited, {formatMonth(mine.month)}
+                        </p>
+                        {mine.photoStatus === "pending" && (
+                          <p className="text-muted-foreground text-sm">
+                            {mine.moderationReason ??
+                              "Your photo is waiting for review."}
+                          </p>
+                        )}
+                        {mine.photoStatus === "rejected" && (
+                          <p className="text-destructive-foreground text-sm">
+                            Your photo was not accepted.
+                            {mine.moderationReason
+                              ? ` ${mine.moderationReason}`
+                              : ""}
+                          </p>
+                        )}
+                      </div>
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              aria-label="Visit options"
+                              size="icon"
+                              variant="ghost"
+                              disabled={busy}
+                            />
+                          }
+                        >
+                          <EllipsisIcon />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <MenuItem onClick={() => visitAgain(detail.id)}>
+                            Visited again
+                          </MenuItem>
+                          <MenuItem onClick={() => setSheetOpen(true)}>
+                            Update photo
+                          </MenuItem>
+                          <MenuItem
+                            variant="destructive"
+                            onClick={() => removeVisit(detail.id)}
+                          >
+                            Remove visit
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    </div>
+                  ) : (
+                    <Button
+                      size="lg"
+                      disabled={busy}
+                      onClick={() => setSheetOpen(true)}
+                    >
+                      <CheckIcon />
+                      I've been here
+                    </Button>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {detail.iFlaggedMissing ? (
+                      <p className="text-muted-foreground text-sm">
+                        Thanks, flagged as missing
+                      </p>
+                    ) : (
+                      <ConfirmDialog
+                        tone="default"
+                        trigger={
+                          <Button variant="ghost" size="sm" disabled={busy}>
+                            <MapPinOffIcon />
+                            Bench missing?
+                          </Button>
+                        }
+                        title="Is this bench missing?"
+                        description="If you were here and the bench has gone, let us know. When two people say so, the bench is shown as possibly missing."
+                        action="Flag as missing"
+                        onConfirm={() => flagMissing(detail.id)}
+                      />
+                    )}
+                    {report === "closed" && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setReport("open")}
+                      >
+                        <FlagIcon />
+                        Report this bench
+                      </Button>
+                    )}
+                  </div>
+                  {report === "sent" && (
+                    <p className="text-muted-foreground text-sm">
+                      Reported, thank you.
+                    </p>
+                  )}
+                  {(report === "open" ||
+                    report === "sending" ||
+                    report === "failed") && (
+                    <div className="flex w-full flex-col gap-2">
+                      <Textarea
+                        value={reason}
+                        maxLength={280}
+                        rows={2}
+                        disabled={report === "sending"}
+                        placeholder="What is wrong with this bench or its photos?"
+                        onChange={(event) => setReason(event.target.value)}
+                      />
+                      {report === "failed" && (
+                        <p className="text-destructive-foreground text-sm">
+                          The report could not be sent. Please try again.
+                        </p>
+                      )}
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={report === "sending"}
+                          onClick={() => setReport("closed")}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={!reason.trim() || report === "sending"}
+                          onClick={() => sendReport(detail.id)}
+                        >
+                          Send report
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </DrawerFooter>
+            )}
+          </>
+        )}
+      </DrawerPopup>
+      <VisitSheet
+        open={sheetOpen && bench !== null}
+        title={mine ? "Update your photo" : "Record your visit"}
+        onOpenChange={setSheetOpen}
+        onSave={(photo) =>
+          bench
+            ? saveVisit(bench.id, photo)
+            : Promise.resolve({ ok: true, message: "" })
+        }
+      />
+    </Drawer>
+  );
+}
+
+function Thumb({
+  photoKey,
+  label,
+  selected,
+  onClick,
+}: {
+  photoKey: string;
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      aria-pressed={selected}
+      className={`size-16 shrink-0 overflow-hidden rounded-lg border-2 ${selected ? "border-primary" : "border-transparent"}`}
+    >
+      <img
+        src={`/photos/${photoKey}/thumb`}
+        alt=""
+        className="size-full object-cover"
+      />
+    </button>
+  );
+}
+
+/** "I've been here": an optional photo, then Save visit. Resizing happens in the browser, as on /add. */
+function VisitSheet({
+  open,
+  title,
+  onOpenChange,
+  onSave,
+}: {
+  open: boolean;
+  title: string;
+  onOpenChange: (open: boolean) => void;
+  onSave: (photo: File | null) => Promise<SaveResult>;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(
+    () => () => void (preview && URL.revokeObjectURL(preview)),
+    [preview],
+  );
+  useEffect(() => {
+    if (open) return;
+    setFile(null);
+    setPreview(null);
+    setError(null);
+  }, [open]);
+
+  function pick(event: React.ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0];
+    event.target.value = "";
+    if (!picked) return;
+    setFile(picked);
+    setPreview(URL.createObjectURL(picked));
+    setError(null);
+  }
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await onSave(file);
+      if (result.ok) onOpenChange(false);
+      else setError(result.message);
+    } catch (caught) {
+      setError(caught instanceof PhotoError ? caught.message : TRY_AGAIN);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <SheetPopup side="bottom">
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>
+            Add a photo if you like. It is checked before anyone else sees it.
+          </SheetDescription>
+        </SheetHeader>
+        <SheetPanel className="flex flex-col gap-3">
+          <input
+            ref={input}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={pick}
+          />
+          {preview && (
+            <img
+              src={preview}
+              alt="Your photo of the bench"
+              className="aspect-4/3 w-full rounded-xl object-cover"
+            />
+          )}
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => input.current?.click()}
+            >
+              <CameraIcon />
+              {file ? "Choose another photo" : "Add a photo"}
+            </Button>
+            {file && (
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setFile(null);
+                  setPreview(null);
+                }}
+              >
+                Remove photo
+              </Button>
+            )}
+          </div>
+          {error && (
+            <Alert variant="error">
+              <CircleAlertIcon />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </SheetPanel>
+        <SheetFooter>
+          <Button
+            className="w-full"
+            loading={busy}
+            disabled={busy}
+            onClick={save}
+          >
+            {busy && file ? "Checking your photo…" : "Save visit"}
+          </Button>
+        </SheetFooter>
+      </SheetPopup>
+    </Sheet>
+  );
+}
+```
+
+- [ ] **Step 6: Use the drawer on the home page**
+
+Replace `app/routes/home.tsx` with:
+
+```tsx
+import { CameraIcon } from "lucide-react";
+import { useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import type { BenchDetail } from "~/.server/benches";
+import { AppHeader } from "~/components/app-header";
+import { BenchDrawer } from "~/components/bench-drawer";
+import {
+  BenchMap,
+  type BenchMapHandle,
+  type BenchSummary,
+} from "~/components/bench-map";
+import { Button } from "~/components/ui/button";
+import { parseCentre } from "~/lib/bbox";
+import { useUser } from "~/lib/session";
+
+export function meta() {
+  return [
+    { title: "GeoBenching" },
+    { name: "description", content: "A map of benches, one photo at a time." },
+  ];
+}
+
+export default function Home() {
+  const signedIn = useUser() !== null;
+  const [searchParams] = useSearchParams();
+  const initialCentre = parseCentre(searchParams.get("at"));
+  const [selected, setSelected] = useState<BenchSummary | null>(null);
+  const map = useRef<BenchMapHandle>(null);
+
+  /** Keeps the marker in step with what the drawer learnt: new counts, or gone from the map. */
+  function benchChanged(id: string, detail: BenchDetail | null) {
+    if (detail?.status === "published") {
+      map.current?.updateBench(id, {
+        visitCount: detail.visitCount,
+        lastVisited: detail.lastVisited,
+        missing: detail.missing,
+      });
+      return;
+    }
+    map.current?.updateBench(id, null);
+    // No longer available at all: close the drawer. An admin may keep looking at a bench that is gone.
+    if (!detail) setSelected((current) => (current?.id === id ? null : current));
+  }
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden">
+      <AppHeader floating />
+
+      <BenchMap
+        ref={map}
+        selectedId={selected?.id ?? null}
+        onSelect={setSelected}
+        initialCentre={initialCentre}
+      />
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {signedIn ? (
+          <Button
+            size="xl"
+            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+            render={<Link to="/add" />}
+          >
+            <CameraIcon />
+            Add a bench
+          </Button>
+        ) : (
+          <Button
+            size="xl"
+            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+            render={<a href="/auth/google" />}
+          >
+            <CameraIcon />
+            Sign in to add a bench
+          </Button>
+        )}
+      </div>
+
+      <BenchDrawer
+        bench={selected}
+        onClose={() => setSelected(null)}
+        onChanged={benchChanged}
+      />
+    </div>
+  );
+}
+```
+
+Run: `npm run check:fix && npm run typecheck && npm run build`
+Expected: no errors. If the build reports a `.server` import from client code, check that every import from `~/.server/...` in `home.tsx` and `bench-drawer.tsx` is `import type`.
+
+- [ ] **Step 7: Check it in a real browser**
+
+Follow "Local browser check", then confirm each of these:
+
+1. As Ada, open a bench: the drawer shows the photo and "Added by Ada, <month>"; there is no visit text yet.
+2. Tap **I've been here**, save without a photo: the meta line now ends "· Visited by 1, last in <month>", the drawer shows "Visited, <month>" with the menu, and a notice says "Thanks for visiting."
+3. Menu > **Update photo**, choose a photo, save: the notice reads "Thanks for visiting. Your photo is on the bench." and a row of thumbnails appears under the photo; tapping one shows it large; tapping the first returns to the bench photo.
+4. As Tom and then as Grace, open the same bench and use **Bench missing?** > **Flag as missing**. After the second flag the drawer shows "Reported missing by 2 people" and, after closing the drawer, the marker is grey and faded without reloading the page.
+5. As Ada, open that bench and use Menu > **Visited again**: the warning disappears and the marker turns green again at once.
+6. As Grace (admin), open the bench, tap Ada's visit photo, **Remove photo** > confirm: the thumbnail disappears.
+7. Open one bench, then quickly another (tap two markers in quick succession, or throttle the network in developer tools): the drawer always shows the bench last tapped, never the first one's data.
+8. As Ada, Menu > **Remove visit**: "Your visit has been removed." and the button returns to **I've been here**.
+9. Signed out: the drawer shows the bench and its visit photos but no visit, missing or report controls.
+10. The browser console shows no errors or Content Security Policy violations.
+
+- [ ] **Step 8: Update the docs**
+
+In `docs/architecture.md`:
+
+1. Routes table, `/` row: replace the description with `Full-screen map of published benches (grey and faded when reported missing); drawer with the photo, visit photos, who added it and who has visited; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo`.
+2. Code layout: replace the `app/components/` line with `app/components/             bench-map, bench-drawer, confirm-dialog, pin-picker, app-header, and ui/ (coss)`.
+3. At the end of "### Browsing", add: `Opening a bench fetches its detail; a response for a bench the user has since left is ignored. After a visit, a flag or an admin action the marker is updated in place from the response (counts, missing) or removed, without reloading the area. Other people see the change on their next load; the area response is cached for a minute.`
+
+In `docs/decision-log.md` add to the section 7 table:
+
+```
+| 78 | The drawer lives in its own component and loads `GET /api/benches/:id` on open; actions update the marker in place through a handle on the map | The map keeps its loaded-area cache (decision 48), so without this a visit would not clear the faded marker until the view moved | A visitor's own map can briefly disagree with a fresh load for up to the area cache's minute |
+```
+
+- [ ] **Step 9: Run all the checks**
+
+Run every command in "Running the checks locally". Expected: all succeed.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add app/lib/format.ts app/components/confirm-dialog.tsx app/components/bench-map.tsx app/components/bench-drawer.tsx app/routes/home.tsx test/format.test.ts docs/architecture.md docs/decision-log.md
+git commit -m "feat: show visits and missing benches on the map and in the bench drawer" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+- [ ] **Step 11: Open the pull request**
+
+```bash
+git push -u origin visits/6-map-drawer
+```
+
+Open a PR into `main` titled "Bench visits 6/7: map markers and bench drawer". Body: what changed, the results of the browser check (attach screenshots of the drawer with visit photos and of a faded marker), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
+
+---
+
+### Task 7: My benches tabs, review queue cards, add-page copy
+
+`/me` gets **Added** and **Visited** tabs, `/admin` gets cards for held visit photos and flagged benches (and visit photos on reported benches), and `/add` says the daily limit covers visit photos too.
+
+**Files:**
+- Create: `app/.server/my-visits.ts`
+- Modify: `app/routes/me.tsx`
+- Modify: `app/routes/admin.tsx`
+- Modify: `app/routes/add.tsx`
+- Test: `test/my-visits.test.ts` (new)
+- Docs: `docs/architecture.md`, `docs/decision-log.md`
+
+**Interfaces:**
+- Consumes: Task 1 `canViewPhoto`; Task 2 `listVisitsByUser`, `listHeldVisitPhotos`, `HeldVisitPhoto`, `listPublishedVisitPhotosOfQueuedBenches`, `QueuedBenchVisitPhoto`, `listFlaggedBenches`, `FlaggedBench`; Task 3 `removeVisit`; Task 5 admin intents; Task 6 `ConfirmDialog`, `formatMonth`.
+- Produces: `listMyVisits(db: D1Database, user: User): Promise<MyVisitRow[]>` with `MyVisitRow = { benchId; note: string | null; benchStatus: BenchStatus; benchPhotoKey: string | null; month; photoKey: string | null; photoStatus: VisitPhotoStatus | null; moderationReason: string | null }`; `/me` action intent `removeVisit` (field `benchId`).
+
+- [ ] **Step 1: Write the failing test for the /me rows**
+
+Create `test/my-visits.test.ts`:
+
+```ts
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { listMyVisits } from '../app/.server/my-visits';
+import type { BenchStatus, User } from '../app/.server/types';
+import { recordVisit } from '../app/.server/visits';
+import { makeBench, makeUser } from './helpers';
+
+/** Visits a published bench, then moves it to `status`. */
+async function visited(visitor: User, status: BenchStatus, owner?: User) {
+	const bench = await makeBench('published', owner);
+	await recordVisit(env.DB, bench.id, visitor.id, Date.UTC(2026, 11, 3));
+	if (status !== 'published') await env.DB.prepare('UPDATE benches SET status = ? WHERE id = ?').bind(status, bench.id).run();
+	return bench;
+}
+
+describe('listMyVisits', () => {
+	it('sends the bench photo and note only when the visitor may see them', async () => {
+		const visitor = await makeUser();
+		const published = await visited(visitor, 'published');
+		const gone = await visited(visitor, 'gone');
+		const pending = await visited(visitor, 'pending');
+		const rejected = await visited(visitor, 'rejected');
+		const ownPending = await visited(visitor, 'pending', visitor);
+
+		const rows = new Map((await listMyVisits(env.DB, visitor)).map((row) => [row.benchId, row]));
+		expect(rows.get(published.id)).toMatchObject({ benchPhotoKey: published.photoKey, note: 'A bench', benchStatus: 'published', month: '2026-12' });
+		expect(rows.get(gone.id)).toMatchObject({ benchPhotoKey: gone.photoKey, note: 'A bench', benchStatus: 'gone' });
+		expect(rows.get(pending.id)).toMatchObject({ benchPhotoKey: null, note: null });
+		expect(rows.get(rejected.id)).toMatchObject({ benchPhotoKey: null, note: null });
+		expect(rows.get(ownPending.id)).toMatchObject({ benchPhotoKey: ownPending.photoKey });
+
+		const json = JSON.stringify([...rows.values()]);
+		expect(json).not.toContain(pending.photoKey);
+		expect(json).not.toContain(rejected.photoKey);
+		expect(json).not.toContain(pending.owner.id);
+	});
+
+	it('lets an admin see the photo of a pending bench they visited', async () => {
+		const admin = await makeUser({ role: 'admin' });
+		const pending = await visited(admin, 'pending');
+		expect((await listMyVisits(env.DB, admin)).find((row) => row.benchId === pending.id)).toMatchObject({ benchPhotoKey: pending.photoKey });
+	});
+});
+```
+
+Run: `npx vitest run test/my-visits.test.ts`
+Expected: FAIL, cannot resolve `../app/.server/my-visits`.
+
+- [ ] **Step 2: Write the /me rows**
+
+Create `app/.server/my-visits.ts`:
+
+```ts
+import { canViewPhoto } from './access';
+import type { BenchStatus, User, VisitPhotoStatus } from './types';
+import { listVisitsByUser } from './visits';
+
+export interface MyVisitRow {
+	benchId: string;
+	/** Only when the user may see the bench. */
+	note: string | null;
+	benchStatus: BenchStatus;
+	/** Only when the user may see the bench photo; otherwise the row shows "No longer on the map". */
+	benchPhotoKey: string | null;
+	month: string;
+	photoKey: string | null;
+	photoStatus: VisitPhotoStatus | null;
+	moderationReason: string | null;
+}
+
+/** The signed-in user's visits for /me. Never sends the photo key or note of a bench the user may not view. */
+export async function listMyVisits(db: D1Database, user: User): Promise<MyVisitRow[]> {
+	const visits = await listVisitsByUser(db, user.id);
+	return visits.map((v) => {
+		const visible = canViewPhoto({ status: v.benchStatus, userId: v.benchOwnerId }, user);
+		return {
+			benchId: v.benchId,
+			note: visible ? v.benchNote : null,
+			benchStatus: v.benchStatus,
+			benchPhotoKey: visible ? v.benchPhotoKey : null,
+			month: v.month,
+			photoKey: v.photoKey,
+			photoStatus: v.photoStatus,
+			moderationReason: v.moderationReason
+		};
+	});
+}
+```
+
+Run: `npx vitest run test/my-visits.test.ts`
+Expected: 2 tests PASS.
+
+- [ ] **Step 3: Add the tabs to /me**
+
+Replace `app/routes/me.tsx` with:
+
+```tsx
+import {
+  CameraIcon,
+  ImageOffIcon,
+  MapPinIcon,
+  MapPinOffIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { data, Link, redirect, useFetcher, useSubmit } from "react-router";
+import { clear, sessionCookie } from "~/.server/auth/cookies";
+import { setDisplayName } from "~/.server/auth/users";
+import { getBench, listByUser } from "~/.server/benches";
+import { bindings, requireSameOrigin, requireSignedIn } from "~/.server/guard";
+import { deleteAccount, removeBench, removeVisit } from "~/.server/lifecycle";
+import { listMyVisits } from "~/.server/my-visits";
+import { AppHeader } from "~/components/app-header";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardPanel,
+  CardTitle,
+} from "~/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "~/components/ui/tabs";
+import { formatMonth } from "~/lib/format";
+import type { Route } from "./+types/me";
+
+export function meta() {
+  return [{ title: "My benches · GeoBenching" }];
+}
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const user = requireSignedIn(context);
+  const db = bindings().DB;
+  const [benches, visits] = await Promise.all([
+    listByUser(db, user.id),
+    listMyVisits(db, user),
+  ]);
+  return {
+    displayName: user.displayName,
+    banned: user.banned,
+    welcome: new URL(request.url).searchParams.has("welcome"),
+    benches: benches.map((b) => ({
+      id: b.id,
+      note: b.note,
+      status: b.status,
+      reason: b.moderationReason,
+      photoKey: b.status === "rejected" ? null : b.photoKey,
+      added: new Date(b.createdAt).toISOString().slice(0, 10),
+    })),
+    visits,
+  };
+}
+
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  const user = requireSignedIn(context);
+  const env = bindings();
+  const form = await request.formData();
+
+  switch (form.get("intent")) {
+    case "rename": {
+      if (user.banned)
+        return data(
+          { error: "This account has been suspended." },
+          { status: 403 },
+        );
+      const name = form.get("displayName");
+      const result = await setDisplayName(
+        env.DB,
+        user.id,
+        typeof name === "string" ? name : "",
+      );
+      return result.ok
+        ? { saved: true }
+        : data({ error: result.error }, { status: 400 });
+    }
+    case "deleteBench": {
+      const id = form.get("benchId");
+      const bench = typeof id === "string" ? await getBench(env.DB, id) : null;
+      if (
+        !bench ||
+        bench.userId !== user.id ||
+        !(await removeBench(env.DB, env.PHOTOS, bench.id, user))
+      ) {
+        return data({ error: "Bench not found." }, { status: 404 });
+      }
+      return { deleted: true };
+    }
+    case "removeVisit": {
+      // Allowed for suspended users and for any bench status, like deleting the account.
+      const id = form.get("benchId");
+      if (typeof id !== "string" || !id)
+        return data({ error: "Visit not found." }, { status: 400 });
+      await removeVisit(env.DB, env.PHOTOS, id, user.id);
+      return { removed: true };
+    }
+    case "deleteAccount":
+      await deleteAccount(env.DB, env.PHOTOS, user.id);
+      return redirect("/", {
+        headers: { "Set-Cookie": await clear(sessionCookie) },
+      });
+    default:
+      return data(
+        { error: "That action could not be carried out." },
+        { status: 400 },
+      );
+  }
+}
+
+type Bench = Route.ComponentProps["loaderData"]["benches"][number];
+type Visit = Route.ComponentProps["loaderData"]["visits"][number];
+type Variant = "success" | "warning" | "error" | "secondary";
+
+const STATUS: Record<Bench["status"], { label: string; variant: Variant }> = {
+  published: { label: "On the map", variant: "success" },
+  pending: { label: "Waiting for review", variant: "warning" },
+  rejected: { label: "Not accepted", variant: "error" },
+  gone: { label: "No longer there", variant: "secondary" },
+};
+
+const PHOTO_STATUS: Record<
+  NonNullable<Visit["photoStatus"]>,
+  { label: string; variant: Variant }
+> = {
+  published: { label: "Photo published", variant: "success" },
+  pending: { label: "Photo waiting for review", variant: "warning" },
+  rejected: { label: "Photo not accepted", variant: "error" },
+};
+
+function BenchRow({ bench }: { bench: Bench }) {
+  const fetcher = useFetcher();
+  const status = STATUS[bench.status];
+  const failure = (fetcher.data as { error?: string } | undefined)?.error;
+  return (
+    <li className="flex gap-3 py-4">
+      {bench.photoKey ? (
+        <img
+          src={`/photos/${bench.photoKey}/thumb`}
+          alt=""
+          className="size-20 shrink-0 rounded-xl bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex size-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted text-muted-foreground text-xs">
+          <ImageOffIcon className="size-5" />
+          Removed
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          <span className="text-muted-foreground text-xs">{bench.added}</span>
+        </div>
+        <p className="truncate font-medium text-sm">
+          {bench.note ?? "No note"}
+        </p>
+        {bench.reason && (
+          <p className="text-muted-foreground text-sm">{bench.reason}</p>
+        )}
+        {failure && (
+          <p className="text-destructive-foreground text-sm">{failure}</p>
+        )}
+      </div>
+      <ConfirmDialog
+        trigger={
+          <Button
+            aria-label="Delete bench"
+            size="icon"
+            variant="ghost"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+          </Button>
+        }
+        title="Delete this bench?"
+        description="The bench, its photo and the photos of everyone who visited it will be removed. This cannot be undone."
+        action="Delete bench"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "deleteBench", benchId: bench.id },
+            { method: "post" },
+          )
+        }
+      />
+    </li>
+  );
+}
+
+function VisitRow({ visit }: { visit: Visit }) {
+  const fetcher = useFetcher();
+  const photo = visit.photoStatus ? PHOTO_STATUS[visit.photoStatus] : null;
+  const failure = (fetcher.data as { error?: string } | undefined)?.error;
+  return (
+    <li className="flex gap-3 py-4">
+      {visit.benchPhotoKey ? (
+        <img
+          src={`/photos/${visit.benchPhotoKey}/thumb`}
+          alt=""
+          className="size-20 shrink-0 rounded-xl bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex size-20 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <MapPinOffIcon className="size-5" />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          {visit.benchStatus === "gone" && (
+            <Badge variant="secondary">No longer there</Badge>
+          )}
+          {photo && <Badge variant={photo.variant}>{photo.label}</Badge>}
+          <span className="text-muted-foreground text-xs">
+            Visited {formatMonth(visit.month)}
+          </span>
+        </div>
+        <p className="truncate font-medium text-sm">
+          {visit.benchPhotoKey
+            ? (visit.note ?? "No note")
+            : "No longer on the map"}
+        </p>
+        {visit.photoStatus !== "published" && visit.moderationReason && (
+          <p className="text-muted-foreground text-sm">
+            {visit.moderationReason}
+          </p>
+        )}
+        {failure && (
+          <p className="text-destructive-foreground text-sm">{failure}</p>
+        )}
+      </div>
+      <ConfirmDialog
+        trigger={
+          <Button
+            aria-label="Remove visit"
+            size="icon"
+            variant="ghost"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+          </Button>
+        }
+        title="Remove this visit?"
+        description="Your visit and its photo will be removed. This cannot be undone."
+        action="Remove visit"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "removeVisit", benchId: visit.benchId },
+            { method: "post" },
+          )
+        }
+      />
+    </li>
+  );
+}
+
+export default function Me({ loaderData }: Route.ComponentProps) {
+  const { displayName, banned, welcome, benches, visits } = loaderData;
+  const rename = useFetcher();
+  const submit = useSubmit();
+  const renamed = rename.data as
+    | { saved?: boolean; error?: string }
+    | undefined;
+  const renameNote = renamed?.error ?? (renamed?.saved ? "Saved." : null);
+
+  return (
+    <div className="min-h-dvh">
+      <AppHeader title="My benches" />
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-5">
+        {welcome && (
+          <Alert variant="info">
+            <AlertDescription>
+              Welcome to GeoBenching. Your display name is shown publicly next
+              to your benches and your visits. Change it below if you would
+              like.
+            </AlertDescription>
+          </Alert>
+        )}
+        {banned && (
+          <Alert variant="error">
+            <AlertDescription>
+              This account has been suspended. You can still remove your visits
+              and delete your account below.
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Display name</CardTitle>
+            <CardDescription>
+              Shown publicly next to the benches you add and the benches you
+              visit.
+            </CardDescription>
+          </CardHeader>
+          <CardPanel>
+            <rename.Form method="post" className="flex items-end gap-2">
+              <input type="hidden" name="intent" value="rename" />
+              <Field className="flex-1">
+                <FieldLabel className="sr-only">Display name</FieldLabel>
+                <Input
+                  name="displayName"
+                  defaultValue={displayName}
+                  maxLength={40}
+                  required
+                />
+                {renameNote && (
+                  <FieldDescription>{renameNote}</FieldDescription>
+                )}
+              </Field>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={rename.state !== "idle"}
+                className={renameNote ? "mb-7" : undefined}
+              >
+                Save
+              </Button>
+            </rename.Form>
+          </CardPanel>
+        </Card>
+
+        <Tabs defaultValue="added">
+          <div className="flex items-center justify-between gap-2">
+            <TabsList>
+              <TabsTab value="added">
+                Added{" "}
+                <span className="text-muted-foreground">{benches.length}</span>
+              </TabsTab>
+              <TabsTab value="visited">
+                Visited{" "}
+                <span className="text-muted-foreground">{visits.length}</span>
+              </TabsTab>
+            </TabsList>
+            <Button size="sm" render={<Link to="/add" />}>
+              <CameraIcon />
+              Add a bench
+            </Button>
+          </div>
+          <TabsPanel value="added">
+            {benches.length === 0 ? (
+              <Empty className="py-12">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <CameraIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No benches yet</EmptyTitle>
+                  <EmptyDescription>
+                    Find a good one and add it to the map.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button render={<Link to="/add" />}>
+                    Add your first bench
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <ul className="divide-y">
+                {benches.map((bench) => (
+                  <BenchRow key={bench.id} bench={bench} />
+                ))}
+              </ul>
+            )}
+          </TabsPanel>
+          <TabsPanel value="visited">
+            {visits.length === 0 ? (
+              <Empty className="py-12">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <MapPinIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No visits yet</EmptyTitle>
+                  <EmptyDescription>
+                    Open a bench on the map and tap "I've been here".
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button render={<Link to="/" />}>Open the map</Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <ul className="divide-y">
+                {visits.map((visit) => (
+                  <VisitRow key={visit.benchId} visit={visit} />
+                ))}
+              </ul>
+            )}
+          </TabsPanel>
+        </Tabs>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Delete account</CardTitle>
+            <CardDescription>
+              Removes your account, all your benches, all your visits and all
+              your photos.
+            </CardDescription>
+          </CardHeader>
+          <CardFooter>
+            <ConfirmDialog
+              trigger={
+                <Button variant="destructive-outline">Delete my account</Button>
+              }
+              title="Delete your account?"
+              description="Your account, all your benches, all your visits and all your photos will be deleted. This cannot be undone."
+              action="Delete account"
+              onConfirm={() =>
+                submit({ intent: "deleteAccount" }, { method: "post" })
+              }
+            />
+          </CardFooter>
+        </Card>
+      </main>
+    </div>
+  );
+}
+```
+
+Run: `npm run check:fix && npm run typecheck`
+Expected: no errors.
+
+- [ ] **Step 4: Add the visit and missing cards to /admin**
+
+Edit `app/routes/admin.tsx` in three places. The `stale` helper and the `action` written in Task 5 stay exactly as they are.
+
+1. Replace everything above `/** Returned when what the admin saw has changed since the page loaded. */` (the imports, `meta` and `loader`) with:
+
+```tsx
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
+  FlagIcon,
+  MapPinOffIcon,
+  ShieldAlertIcon,
+  Trash2Icon,
+  UserXIcon,
+  XIcon,
+} from "lucide-react";
+import { useFetcher } from "react-router";
+import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
+import {
+  approveBench,
+  approveVisitPhoto,
+  banBenchOwner,
+  banVisitor,
+  rejectBench,
+  rejectVisitPhoto,
+  removeVisitPhoto,
+} from "~/.server/lifecycle";
+import {
+  clearMissingFlags,
+  type FlaggedBench,
+  listFlaggedBenches,
+  markGone,
+} from "~/.server/missing";
+import { listQueue, type QueueItem } from "~/.server/reports";
+import {
+  type HeldVisitPhoto,
+  listHeldVisitPhotos,
+  listPublishedVisitPhotosOfQueuedBenches,
+  type QueuedBenchVisitPhoto,
+} from "~/.server/visits";
+import { AppHeader } from "~/components/app-header";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Card, CardFooter, CardPanel } from "~/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { formatMonth } from "~/lib/format";
+import type { Route } from "./+types/admin";
+
+export function meta() {
+  return [{ title: "Review queue · GeoBenching" }];
+}
+
+export async function loader({ context }: Route.LoaderArgs) {
+  requireAdmin(context);
+  const db = bindings().DB;
+  const [queue, heldPhotos, flagged, queuedVisitPhotos] = await Promise.all([
+    listQueue(db),
+    listHeldVisitPhotos(db),
+    listFlaggedBenches(db),
+    listPublishedVisitPhotosOfQueuedBenches(db),
+  ]);
+  return { queue, heldPhotos, flagged, queuedVisitPhotos };
+}
+
+```
+
+2. Replace everything from `function QueueCard({ item }: { item: QueueItem }) {` to the end of the file with:
+
+```tsx
+/** The main photo with the thumbnail inset: the thumbnail is a separate upload and is published too, so it is reviewed as well. */
+function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
+  return (
+    <div className="relative">
+      <a href={`/photos/${photoKey}/main`} target="_blank" rel="noopener">
+        <img
+          src={`/photos/${photoKey}/main`}
+          alt={alt}
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+      </a>
+      <a
+        href={`/photos/${photoKey}/thumb`}
+        target="_blank"
+        rel="noopener"
+        className="absolute bottom-2 left-2"
+      >
+        <img
+          src={`/photos/${photoKey}/thumb`}
+          alt="Thumbnail as it will be published"
+          className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
+        />
+      </a>
+    </div>
+  );
+}
+
+const messageOf = (data: unknown) =>
+  (data as { message?: string } | undefined)?.message;
+
+/** A published visit photo on a reported bench, with "Remove photo". */
+function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  return (
+    <li className="flex flex-col gap-1">
+      <a href={`/photos/${photo.photoKey}/main`} target="_blank" rel="noopener">
+        <img
+          src={`/photos/${photo.photoKey}/thumb`}
+          alt={`Visit photo by ${photo.visitorName}`}
+          className="aspect-square w-full rounded-lg bg-muted object-cover"
+        />
+      </a>
+      <p className="truncate text-muted-foreground text-xs">
+        {photo.visitorName}
+      </p>
+      <ConfirmDialog
+        trigger={
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+            Remove photo
+          </Button>
+        }
+        title="Remove this photo?"
+        description="The visit stays, but this photo is deleted. This cannot be undone."
+        action="Remove photo"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "removeVisitPhoto", photoKey: photo.photoKey },
+            { method: "post" },
+          )
+        }
+      />
+      {message && (
+        <p className="text-destructive-foreground text-xs">{message}</p>
+      )}
+    </li>
+  );
+}
+
+function QueueCard({
+  item,
+  visitPhotos,
+}: {
+  item: QueueItem;
+  visitPhotos: QueuedBenchVisitPhoto[];
+}) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "approve" | "reject" | "ban") =>
+    fetcher.submit(
+      { intent, benchId: item.id, revision: item.revision },
+      { method: "post" },
+    );
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <PhotoPair photoKey={item.photoKey} alt="Submitted bench" />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">{item.note ?? "No note"}</p>
+            <p className="text-muted-foreground text-sm">
+              Added by {item.ownerName}
+            </p>
+          </div>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("ban")}
+              >
+                <UserXIcon />
+                Ban {item.ownerName} and reject all their benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+
+        {item.reportReasons.length > 0 ? (
+          <Alert variant="error">
+            <FlagIcon />
+            <AlertTitle>
+              {item.reportReasons.length === 1
+                ? "Reported once"
+                : `Reported ${item.reportReasons.length} times`}
+            </AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc ps-4">
+                {item.reportReasons.map((reason, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: reasons are a static list with no ids and may repeat.
+                  <li key={index}>{reason}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert variant="warning">
+            <ShieldAlertIcon />
+            <AlertTitle>Held by the automated check</AlertTitle>
+            <AlertDescription>
+              {item.moderationReason ?? "No reason was recorded."}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {visitPhotos.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="font-medium text-sm">Visit photos</p>
+            <ul className="grid grid-cols-3 gap-2">
+              {visitPhotos.map((photo) => (
+                <VisitPhotoTile key={photo.photoKey} photo={photo} />
+              ))}
+            </ul>
+          </div>
+        )}
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("reject")}
+        >
+          <XIcon />
+          Reject
+        </Button>
+        <Button disabled={busy} onClick={() => send("approve")}>
+          <CheckIcon />
+          Approve
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (
+    intent: "approveVisitPhoto" | "rejectVisitPhoto" | "banVisitor",
+  ) => fetcher.submit({ intent, photoKey: item.photoKey }, { method: "post" });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <PhotoPair photoKey={item.photoKey} alt="Visit photo" />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">Visit photo by {item.visitorName}</p>
+            <p className="truncate text-muted-foreground text-sm">
+              At {item.benchNote ?? "a bench with no note"}
+            </p>
+          </div>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("banVisitor")}
+              >
+                <UserXIcon />
+                Ban {item.visitorName}, removing their visits and benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+        <Alert variant="warning">
+          <ShieldAlertIcon />
+          <AlertTitle>Held by the automated check</AlertTitle>
+          <AlertDescription>
+            {item.moderationReason ??
+              "No decision was recorded. The check may not have finished."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("rejectVisitPhoto")}
+        >
+          <XIcon />
+          Reject photo
+        </Button>
+        <Button disabled={busy} onClick={() => send("approveVisitPhoto")}>
+          <CheckIcon />
+          Approve photo
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function MissingCard({ item }: { item: FlaggedBench }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "markGone" | "clearMissing") =>
+    fetcher.submit(
+      { intent, benchId: item.benchId, revision: item.revision },
+      { method: "post" },
+    );
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <img
+          src={`/photos/${item.photoKey}/main`}
+          alt={item.note ?? "A bench"}
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+        <p className="font-medium">{item.note ?? "No note"}</p>
+        <Alert variant="warning">
+          <MapPinOffIcon />
+          <AlertTitle>
+            Reported missing by {item.reportCount} people
+          </AlertTitle>
+          <AlertDescription>
+            {item.lastVisited
+              ? `Last visited ${formatMonth(item.lastVisited)}.`
+              : "Nobody has recorded a visit."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => send("clearMissing")}
+        >
+          Clear flag
+        </Button>
+        <Button
+          variant="destructive"
+          disabled={busy}
+          onClick={() => send("markGone")}
+        >
+          <MapPinOffIcon />
+          Mark as gone
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+export default function Admin({ loaderData }: Route.ComponentProps) {
+  const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
+  const total = queue.length + heldPhotos.length + flagged.length;
+
+  return (
+    <div className="min-h-dvh">
+      <AppHeader title="Review queue" />
+      <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
+        <p className="text-muted-foreground text-sm">
+          {total === 1 ? "1 item is" : `${total} items are`} waiting for a
+          decision.
+        </p>
+
+        {total === 0 && (
+          <Empty className="py-16">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleCheckIcon />
+              </EmptyMedia>
+              <EmptyTitle>All clear</EmptyTitle>
+              <EmptyDescription>
+                Nothing is waiting for review.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+
+        {queue.map((item) => (
+          <QueueCard
+            key={item.id}
+            item={item}
+            visitPhotos={queuedVisitPhotos.filter(
+              (photo) => photo.benchId === item.id,
+            )}
+          />
+        ))}
+        {heldPhotos.map((item) => (
+          <HeldVisitPhotoCard key={item.photoKey} item={item} />
+        ))}
+        {flagged.map((item) => (
+          <MissingCard key={item.benchId} item={item} />
+        ))}
+      </main>
+    </div>
+  );
+}
+```
+
+3. Nothing else changes: the `action` from Task 5 already handles every intent these cards send.
+
+Run: `npm run check:fix && npm run typecheck`
+Expected: no errors.
+
+- [ ] **Step 5: Update the daily-limit copy on /add**
+
+In `app/routes/add.tsx`:
+
+1. In `OUTCOMES.limit`, replace `description: "You can add 20 benches a day.",` with `description: "You can add 20 photos a day, counting bench photos and visit photos.",`
+2. In `submit()`, replace the template string `` `You can add 20 benches a day. You can upload again after ${when}.` `` with `` `You can add 20 photos a day, counting bench photos and visit photos. You can upload again after ${when}.` ``
+
+- [ ] **Step 6: Check the pages in a real browser**
+
+Follow "Local browser check", then confirm:
+
+1. As Ada with at least one visit: `/me` shows **Added** and **Visited** tabs with counts; the Visited row shows the bench thumbnail, "Visited <month>" and a photo badge when the visit has a photo. **Remove visit** > confirm removes the row.
+2. As Grace (admin), mark a bench Ada visited as gone (two flags from Tom and Grace, then **Mark as gone** on `/admin`): Ada's Visited row shows "No longer there" and still lets her remove the visit; Ada's Added tab (if she added it) shows the "No longer there" badge.
+3. As Grace, report a bench with a published visit photo (an admin report takes it down at once): its `/admin` card lists the visit photo with **Remove photo**, which works.
+4. Hold one of Ada's visit photos by hand (the fake moderator publishes everything): `npx wrangler d1 execute geobenching --local --command "UPDATE visits SET photo_status = 'pending', moderation_reason = 'Held for review.' WHERE user_id = 'local-ada' AND photo_key IS NOT NULL;"`. Then `/admin` shows a held visit photo card; **Approve photo**, **Reject photo** and the menu's **Ban** each work, and acting from a second, stale tab shows "This has changed since the page loaded. Reload and review it again."
+5. A flagged-bench card shows the count and last visit; **Clear flag** removes the card; after re-flagging from a stale tab the old tab's **Mark as gone** is refused.
+6. A visited bench whose owner Ada is banned: Tom's Visited row shows the placeholder and "No longer on the map", and the page source contains no photo key for that bench.
+7. `/add`'s daily-limit message mentions visit photos. No console errors or Content Security Policy violations on `/me`, `/admin` or `/add`.
+
+- [ ] **Step 7: Update the docs**
+
+In `docs/architecture.md`:
+
+1. Server modules table: add after the `visit-upload.ts` row: ``| `my-visits.ts` | The /me Visited rows: never sends the photo key or note of a bench the user may not view |``
+2. Routes table: replace the `/me` description with `Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account`, and the `/admin` description with `Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban`.
+3. Testing: replace `` `npm test` runs 142 tests in the Workers runtime`` with `` `npm test` runs the whole suite in the Workers runtime``.
+4. Known limits: add the bullet `- Visits are on the honour system: nothing checks that the visitor was there, and anyone signed in can flag a bench missing or clear the flags by visiting.`
+
+In `docs/decision-log.md` add to the section 7 table:
+
+```
+| 79 | `/me` sends the note and photo key of a visited bench only when the user may view that bench; otherwise the row says "No longer on the map" | A visit outlives the bench's publication, and a taken-down bench's note or photo must not leak through someone's visit list | None |
+```
+
+- [ ] **Step 8: Run all the checks**
+
+Run every command in "Running the checks locally". Expected: all succeed.
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add app/.server/my-visits.ts app/routes/me.tsx app/routes/admin.tsx app/routes/add.tsx test/my-visits.test.ts docs/architecture.md docs/decision-log.md
+git commit -m "feat: add visit tabs to my benches, visit and missing cards to the review queue" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+- [ ] **Step 10: Open the pull request**
+
+```bash
+git push -u origin visits/7-pages
+```
+
+Open a PR into `main` titled "Bench visits 7/7: my benches tabs, review queue cards, add-page copy". Body: what changed, the browser check results with screenshots of `/me` (both tabs) and `/admin` (each new card), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review. After it merges the feature is complete.
+
+---
+
+## Spec coverage
+
+| Spec section | Task |
+|---|---|
+| Decisions table (visibility, one visit, optional photo, honour system, missing threshold, data model, abuse, cache) | 1 (schema, cache), 2 (rules in SQL), 3 (photo), 5 (abuse) |
+| Changes to v1 behaviour 1 (cache) and 2 (`gone`) | 1 |
+| Changes to v1 behaviour 3 to 5 (bench delete, account delete, ban) | 5 |
+| Data model, `CHECK`, indexes, R2 layout | 1 |
+| Derived values | 2 |
+| Rules: who, visit submission, revisits, remove, missing flag, stale updates | 2, 3 |
+| Rules: admin missing and visit photos, banning a visitor, privacy | 2, 5, 7 |
+| Endpoints, guards, 405s, `app/routes.ts` | 4 |
+| Bench detail response | 2 (projection), 4 (endpoint) |
+| Photo access table | 1 (bench, `gone`), 4 (visit photos) |
+| Visit photo flow and its error table | 3 |
+| UI: map and drawer | 6 |
+| UI: `/me`, `/add`, `/admin` | 7 |
+| Units table (including moving the moderation helper to `moderation/check.ts`) | 1 to 4 |
+| Error handling table | 3 (service), 4 (HTTP statuses), 5 (409s) |
+| Testing list | Each task's tests; browser items in 6 and 7 |
+| Docs | Every task |
