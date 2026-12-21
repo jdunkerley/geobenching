@@ -65,7 +65,7 @@ npm run secrets
 
 ## Local browser check
 
-Tasks 6 and 7 change pages. Check them in a real browser with the fake moderator, as v1 was checked.
+Tasks 4, 6 and 7 change pages. Check them in a real browser with the fake moderator, as v1 was checked.
 
 1. `.dev.vars` contains `FAKE_MODERATION=1` (see `.dev.vars.example`). Run `npx wrangler login` once (the AI binding is remote-only), then `npm run db:local`.
 2. Outside the repository, create `local-sessions.mjs`:
@@ -103,32 +103,32 @@ app/.server/types.ts                       MOD  BenchStatus + 'gone'; Moderation
 app/.server/moderation/check.ts            NEW  checkImages(): the moderation helper moved out of upload.ts (Task 1)
 app/.server/moderation/decide.ts           MOD  returns ModerationStatus (Task 1)
 app/.server/upload.ts                      MOD  uses checkImages; ModerationStatus results; 'gone' fallback (Task 1)
-app/.server/access.ts                      MOD  one-day cache, 'gone' public (Task 1); visit photo branch (Task 4)
+app/.server/access.ts                      MOD  one-day cache, 'gone' public (Task 1); visit photo branch (Task 5)
 app/.server/visits.ts                      NEW  visit repository (Task 2)
 app/.server/missing.ts                     NEW  missing-flag repository (Task 2)
 app/.server/benches.ts                     MOD  derived counts in the bbox query; getBenchDetail (Task 2)
 app/.server/visit-upload.ts                NEW  submitVisit(): the visit photo flow (Task 3)
-app/.server/lifecycle.ts                   MOD  removeVisit (Task 3); deletes, ban and admin visit-photo actions (Task 5)
-app/.server/http.ts                        NEW  framework-free request checks and capped form read (Task 4)
-app/.server/guard.ts                       MOD  uses http.ts (Task 4)
-app/.server/bench-api.ts                   NEW  handlers for the three new resource routes (Task 4)
-app/routes/api.benches.detail.ts           NEW  GET /api/benches/:id (Task 4)
-app/routes/api.benches.visit.ts            NEW  POST and DELETE /api/benches/:id/visit (Task 4)
-app/routes/api.benches.missing.ts          NEW  POST /api/benches/:id/missing (Task 4)
-app/routes/api.benches.ts                  MOD  bbox features gain counts; capped read from http.ts (Task 4)
-app/routes.ts                              MOD  registers the three routes (Task 4)
-app/routes/admin.tsx                       MOD  new action intents (Task 5); loader and cards (Task 7)
+app/.server/lifecycle.ts                   MOD  removeVisit (Task 3); deletes, ban and admin visit-photo actions (Task 4)
+app/components/confirm-dialog.tsx          NEW  shared confirmation dialog (Task 4)
+app/routes/admin.tsx                       MOD  loader, action intents and cards (Task 4); "Open bench" link after "Mark as gone" (Task 6)
+app/.server/http.ts                        NEW  framework-free request checks and capped form read (Task 5)
+app/.server/guard.ts                       MOD  uses http.ts (Task 5)
+app/.server/bench-api.ts                   NEW  handlers for the three new resource routes (Task 5)
+app/routes/api.benches.detail.ts           NEW  GET /api/benches/:id (Task 5)
+app/routes/api.benches.visit.ts            NEW  POST and DELETE /api/benches/:id/visit (Task 5)
+app/routes/api.benches.missing.ts          NEW  POST /api/benches/:id/missing (Task 5)
+app/routes/api.benches.ts                  MOD  bbox features gain counts; capped read from http.ts (Task 5)
+app/routes.ts                              MOD  registers the three routes (Task 5)
 app/lib/format.ts                          MOD  describeBench() (Task 6)
-app/components/confirm-dialog.tsx          NEW  shared confirmation dialog (Task 6)
-app/components/bench-map.tsx               MOD  counts on features, grey faded missing markers, updateBench handle (Task 6)
-app/components/bench-drawer.tsx            NEW  the bench drawer: photos, visits, missing, report, admin remove (Task 6)
-app/routes/home.tsx                        MOD  uses BenchDrawer and the map handle (Task 6)
+app/components/bench-map.tsx               MOD  counts on features, grey faded missing markers, updateBench handle with overrides (Task 6)
+app/components/bench-drawer.tsx            NEW  the bench drawer: photos, visit list, missing, report, admin remove (Task 6)
+app/routes/home.tsx                        MOD  uses BenchDrawer and the map handle; ?bench=<id> opens a drawer (Task 6)
 app/.server/my-visits.ts                   NEW  listMyVisits(): /me rows that never leak a hidden bench (Task 7)
 app/routes/me.tsx                          MOD  Added / Visited tabs, remove visit, copy (Tasks 1 and 7)
 app/routes/add.tsx                         MOD  daily-limit copy (Task 7)
-test/helpers.ts                            MOD  makeBench, visitRow, missingCount, stored, quietly, recordingBucket, slowModerator
-test/check.test.ts, visits.test.ts, missing.test.ts, visit-upload.test.ts, http.test.ts, bench-api.test.ts,
-visit-lifecycle.test.ts, format.test.ts, my-visits.test.ts                        NEW
+test/helpers.ts                            MOD  makeBench (Task 1); visitRow, missingCount (Task 2); quietly, recordingBucket, photoKeysOf, slowModerator, storedObjects (Task 3)
+test/check.test.ts, visits.test.ts, missing.test.ts, visit-upload.test.ts, visit-lifecycle.test.ts, http.test.ts,
+bench-api.test.ts, format.test.ts, my-visits.test.ts                              NEW
 test/schema.test.ts, access.test.ts, upload.test.ts, benches.test.ts              MOD
 docs/architecture.md, docs/decision-log.md MOD  in every task that changes behaviour
 ```
@@ -142,10 +142,12 @@ Dependency graph of the new server modules (no cycles): `visits.ts` ← `missing
 | 1 | Schema, statuses and the shared moderation check | Migration 0004 + seed, `gone` and `ModerationStatus`, `moderation/check.ts`, one-day photo cache |
 | 2 | Visit and missing repositories, bench counts and detail | `visits.ts`, `missing.ts`, `benches.ts` |
 | 3 | Visit upload service and visit removal | `visit-upload.ts`, `removeVisit` |
-| 4 | Bench API routes and visit photo access | `http.ts`, `bench-api.ts`, three routes, bbox fields, `access.ts` |
-| 5 | Lifecycle and admin actions for visits | Deletes, bans, admin visit-photo and missing actions |
-| 6 | Map markers and the bench drawer | `bench-map.tsx`, `bench-drawer.tsx`, `home.tsx` |
-| 7 | My benches tabs, review queue cards, add-page copy | `my-visits.ts`, `me.tsx`, `admin.tsx`, `add.tsx` |
+| 4 | Lifecycle, admin actions and review queue cards | Deletes and bans clean up visits, admin visit-photo and missing actions, `confirm-dialog.tsx`, `/admin` cards |
+| 5 | API routes and visit photo access | `http.ts`, `bench-api.ts`, three routes, bbox fields, `access.ts` |
+| 6 | Map markers and bench drawer, with the `?bench` deep link | `bench-map.tsx`, `bench-drawer.tsx`, `home.tsx`, "Open bench" on `/admin` |
+| 7 | My benches tabs and add-page copy | `my-visits.ts`, `me.tsx`, `add.tsx` |
+
+Nothing that lets users create a visit photo (Task 5's routes, Task 6's drawer) deploys before deletion and ban clean-up and the admin review cards (Task 4), so every visit photo can be reviewed and cleaned up from the moment it can exist.
 
 ---
 
@@ -754,7 +756,7 @@ All the SQL for visits and missing flags, the derived counts on the bounding-box
   - `MISSING_THRESHOLD = 2`
   - `flagMissing(db, benchId, userId, now?): Promise<'flagged' | 'already_flagged' | 'not_found'>`
   - `missingRevision(db, benchId): Promise<string>`
-  - `markGone(db, benchId, revision): Promise<boolean>`; `clearMissingFlags(db, benchId, revision): Promise<boolean>`
+  - `markGone(db, benchId, revision): Promise<boolean>`: claims the bench first (as v1's `approveBench` does), so the flags are deleted only when this call made the bench gone; `clearMissingFlags(db, benchId, revision): Promise<boolean>`
   - `listFlaggedBenches(db): Promise<FlaggedBench[]>` with `FlaggedBench = { benchId; revision; photoKey; note: string | null; reportCount: number; lastVisited: string | null }`
 - Produces, in `app/.server/benches.ts`:
   - `BenchCounts = { visitCount: number; lastVisited: string | null; missing: boolean }`; `PublicBench` extends it
@@ -1309,6 +1311,15 @@ describe('missing flags', () => {
 		expect(await markGone(env.DB, bench.id, revision)).toBe(false);
 	});
 
+	it('keeps the flags of a bench that was already gone when the admin acted', async () => {
+		const bench = await flaggedTwice();
+		const revision = await missingRevision(env.DB, bench.id);
+		await setBenchStatus(env.DB, bench.id, 'gone', null);
+		expect(await markGone(env.DB, bench.id, revision)).toBe(false);
+		expect(await missingCount(bench.id)).toBe(2);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('gone');
+	});
+
 	it('refuses a revision from before the flags were cleared and raised again, even with the same count and times', async () => {
 		const bench = await flaggedTwice(T);
 		const before = await missingRevision(env.DB, bench.id);
@@ -1412,14 +1423,24 @@ export async function missingRevision(db: D1Database, benchId: string): Promise<
 	return row?.revision ?? '';
 }
 
-/** "Mark as gone": the bench leaves the map and its flags go, in one transaction, only as the admin saw it. */
+/** Marks a bench this call has claimed, as `approveBench` does. Never left behind: the same batch clears it. */
+const MARKING_GONE = 'Being marked as gone.';
+
+/**
+ * "Mark as gone": the bench leaves the map and its flags go, in one transaction, only as the admin saw it. The bench
+ * is claimed first; the delete and the status change only act on a bench this call claimed, so a bench that was
+ * already gone or has changed keeps its flags.
+ */
 export async function markGone(db: D1Database, benchId: string, revision: string): Promise<boolean> {
-	const [update] = await db.batch([
-		db.prepare(`UPDATE benches AS b SET status = 'gone' WHERE b.id = ?1 AND ${STILL_AS_SEEN}`).bind(benchId, revision, MISSING_THRESHOLD),
-		// A gone bench takes no new flags, so any flags it has are the ones just reviewed.
-		db.prepare(`DELETE FROM missing_reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND status = 'gone')`).bind(benchId)
+	const claimed = "status = 'published' AND moderation_reason = ?2";
+	const results = await db.batch([
+		db
+			.prepare(`UPDATE benches AS b SET moderation_reason = ?4 WHERE b.id = ?1 AND ${STILL_AS_SEEN}`)
+			.bind(benchId, revision, MISSING_THRESHOLD, MARKING_GONE),
+		db.prepare(`DELETE FROM missing_reports WHERE bench_id = ?1 AND EXISTS (SELECT 1 FROM benches WHERE id = ?1 AND ${claimed})`).bind(benchId, MARKING_GONE),
+		db.prepare(`UPDATE benches SET status = 'gone', moderation_reason = NULL WHERE id = ?1 AND ${claimed}`).bind(benchId, MARKING_GONE)
 	]);
-	return update.meta.changes > 0;
+	return results[2].meta.changes > 0;
 }
 
 /** "Clear flag": deletes the flags the admin saw, and nothing if they have changed since. */
@@ -1812,7 +1833,7 @@ git commit -m "feat: add visit and missing-flag repositories, bench counts and b
 git push -u origin visits/2-repositories
 ```
 
-Open a PR into `main` titled "Bench visits 2/7: visit and missing repositories, bench detail". Body: what changed, that nothing calls the new modules yet apart from the bbox query (whose JSON gains no fields until Task 4), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
+Open a PR into `main` titled "Bench visits 2/7: visit and missing repositories, bench detail". Body: what changed, that nothing calls the new modules yet apart from the bbox query (whose JSON gains no fields until Task 5), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
 
 ---
 
@@ -2537,9 +2558,1037 @@ Open a PR into `main` titled "Bench visits 3/7: visit submission service". Body:
 
 ---
 
-### Task 4: Bench API routes and visit photo access
+### Task 4: Lifecycle, admin actions and review queue cards
 
-Exposes visits and flags over HTTP and lets `/photos` serve visit photos. The request checks move into a framework-free `http.ts` that `guard.ts` also uses, and the three new resource routes hand everything to `bench-api.ts`. That keeps route behaviour (same origin, sign-in, suspension, methods, body cap) testable with real `Request` objects at the module level, which v1 could not do for its routes.
+Deleting a bench or an account and banning a user now clean up visits and their photos; admins can approve, reject and remove visit photos, ban a visitor, mark a flagged bench gone and clear a flag, from new cards on `/admin`. This lands before anything lets users upload a visit photo (Task 5), so every held photo can be reviewed, and every deletion and ban cleans up visit photos, from the moment uploads exist. Route-level admin guards are `requireSameOrigin` and `requireAdmin`, unchanged; the action itself stays thin, as in v1, and the lifecycle functions it calls are tested here. Visit photo thumbnails on the new cards are served once Task 5 teaches `/photos` about visit photos; until then no visit photos exist outside the tests.
+
+**Files:**
+- Modify: `app/.server/lifecycle.ts`
+- Create: `app/components/confirm-dialog.tsx`
+- Modify: `app/routes/admin.tsx` (loader, action and cards)
+- Test: `test/visit-lifecycle.test.ts` (new)
+- Docs: `docs/architecture.md`, `docs/decision-log.md`
+
+**Interfaces:**
+- Consumes: Task 2 `markVisitPhotoPublished`, `markVisitPhotoRejected`, `markGone`, `clearMissingFlags`, `getBenchDetail`, `flagMissing`, `listHeldVisitPhotos`, `HeldVisitPhoto`, `listPublishedVisitPhotosOfQueuedBenches`, `QueuedBenchVisitPhoto`, `listFlaggedBenches`, `FlaggedBench`; Task 3 `submitVisit`, `removeVisit`, test helpers; v1 `servePhoto` (with Task 1's `access.ts`), `listQueue`, `formatMonth`.
+- Produces, in `app/.server/lifecycle.ts`:
+  - `removeBench`, `deleteAccount`, `banUser`, `banBenchOwner` (same signatures as v1) also delete visit photos as the spec says
+  - `approveVisitPhoto(db, photoKey): Promise<boolean>` (requires `pending`)
+  - `rejectVisitPhoto(db, bucket, photoKey): Promise<boolean>` (requires `pending`; reason "Rejected by a moderator.")
+  - `removeVisitPhoto(db, bucket, photoKey): Promise<boolean>` (requires `published`; reason "Removed by a moderator.")
+  - `type VisitorBanResult = 'banned' | 'is_admin' | 'stale'`; `banVisitor(db, bucket, photoKey): Promise<VisitorBanResult>` (finds the visitor only through a still-pending upload)
+- Produces, in `app/components/confirm-dialog.tsx`: `ConfirmDialog({ trigger, title, description, action, onConfirm, tone? })` (Tasks 6 and 7 reuse it)
+- Produces, on `/admin`: the loader returns `{ queue, heldPhotos, flagged, queuedVisitPhotos }`; cards for held and undecided visit photos (`HeldVisitPhotoCard`), benches flagged missing (`MissingCard`) and the published visit photos of queued benches; action intents `approveVisitPhoto`, `rejectVisitPhoto`, `removeVisitPhoto`, `banVisitor` (field `photoKey`) and `markGone`, `clearMissing` (fields `benchId`, `revision`). Stale requests return 409 `{ message }` ("This has changed since the page loaded. Reload and review it again."); success returns `{ ok: true }`.
+
+- [ ] **Step 1: Write the failing lifecycle tests**
+
+Create `test/visit-lifecycle.test.ts`:
+
+```ts
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { servePhoto } from '../app/.server/access';
+import { upsertGoogleUser } from '../app/.server/auth/users';
+import { getBenchDetail, setBenchStatus } from '../app/.server/benches';
+import {
+	approveVisitPhoto,
+	banUser,
+	banVisitor,
+	deleteAccount,
+	rejectVisitPhoto,
+	removeBench,
+	removeVisit,
+	removeVisitPhoto
+} from '../app/.server/lifecycle';
+import { flagMissing } from '../app/.server/missing';
+import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import type { User, Verdict } from '../app/.server/types';
+import { submitVisit } from '../app/.server/visit-upload';
+import { recordVisit } from '../app/.server/visits';
+import { buildJpeg, makeBench, makeUser, missingCount, quietly, storedObjects, visitRow } from './helpers';
+
+/** Records a visit with a photo and returns its key. The bench must be published. */
+async function visitWithPhoto(benchId: string, visitor: User, verdict: Verdict = CLEAN): Promise<string> {
+	const result = await submitVisit({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict) }, visitor, benchId, {
+		main: buildJpeg(),
+		thumb: buildJpeg({ width: 400, height: 300 })
+	});
+	if (result.kind !== 'visited') throw new Error(result.message);
+	return (await visitRow(benchId, visitor.id))!.photo_key!;
+}
+
+const HELD: Verdict = { ...CLEAN, isBench: false };
+
+function failingBucket(): R2Bucket {
+	return new Proxy(env.PHOTOS, {
+		get(target, prop) {
+			if (prop === 'delete') return () => Promise.reject(new Error('r2 down'));
+			const value = Reflect.get(target, prop);
+			return typeof value === 'function' ? value.bind(target) : value;
+		}
+	});
+}
+
+describe('deletions and bans with visits', () => {
+	it("deleting a bench deletes its visitors' photos", async () => {
+		const bench = await makeBench();
+		const keys = [await visitWithPhoto(bench.id, await makeUser()), await visitWithPhoto(bench.id, await makeUser())];
+		expect(await removeBench(env.DB, env.PHOTOS, bench.id, bench.owner)).toBe(true);
+		for (const key of keys) expect(await storedObjects(key)).toBe(0);
+	});
+
+	it("deleting an account deletes the user's visit photos and the visit photos on the user's benches", async () => {
+		const user = await makeUser();
+		const own = await makeBench('published', user);
+		const elsewhere = await makeBench();
+		const onOwn = await visitWithPhoto(own.id, await makeUser());
+		const byUser = await visitWithPhoto(elsewhere.id, user);
+		const stranger = await makeUser();
+		const unrelated = await visitWithPhoto(elsewhere.id, stranger);
+
+		await deleteAccount(env.DB, env.PHOTOS, user.id);
+		expect(await storedObjects(onOwn)).toBe(0);
+		expect(await storedObjects(byUser)).toBe(0);
+		expect(await storedObjects(unrelated)).toBe(2);
+		expect(await visitRow(elsewhere.id, stranger.id)).not.toBeNull();
+		expect(await visitRow(elsewhere.id, user.id)).toBeNull();
+	});
+
+	it("deletes a visit photo that lands on the user's bench while the account is being deleted", async () => {
+		const user = await makeUser();
+		const own = await makeBench('published', user);
+		let lateKey = '';
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						if (!lateKey) lateKey = await visitWithPhoto(own.id, await makeUser());
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		await deleteAccount(db, env.PHOTOS, user.id);
+		expect(lateKey).not.toBe('');
+		expect(await storedObjects(lateKey)).toBe(0);
+	});
+
+	it("a ban removes the user's visits, visit photos and flags, and keeps other people's visits to the user's benches", async () => {
+		const { user } = await upsertGoogleUser(env.DB, `g-${crypto.randomUUID()}`, 'Mallory');
+		const own = await makeBench('published', user);
+		const elsewhere = await makeBench();
+		const flagged = await makeBench();
+		const byUser = await visitWithPhoto(elsewhere.id, user);
+		await flagMissing(env.DB, flagged.id, user.id);
+		const guest = await makeUser();
+		const guestKey = await visitWithPhoto(own.id, guest);
+
+		expect(await banUser(env.DB, env.PHOTOS, user.id)).toBe('banned');
+		expect(await visitRow(elsewhere.id, user.id)).toBeNull();
+		expect(await storedObjects(byUser)).toBe(0);
+		expect(await missingCount(flagged.id)).toBe(0);
+		// The guest's visit stays, but the bench is now rejected, so the photo is only for the guest and admins.
+		expect(await visitRow(own.id, guest.id)).not.toBeNull();
+		expect(await storedObjects(guestKey)).toBe(2);
+		const res = await servePhoto(env.DB, env.PHOTOS, null, guestKey, 'main');
+		expect(res.status).toBe(404);
+	});
+
+	it('keeps the database changes when deleting visit photos fails', async () => {
+		await quietly(async () => {
+			const bench = await makeBench();
+			const key = await visitWithPhoto(bench.id, await makeUser());
+			expect(await removeVisitPhoto(env.DB, failingBucket(), key)).toBe(true);
+			expect(await removeBench(env.DB, failingBucket(), bench.id, bench.owner)).toBe(true);
+		});
+	});
+});
+
+describe('admin visit photo actions', () => {
+	it('approves and rejects only a pending photo, and removes only a published one', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const held = await visitWithPhoto(bench.id, visitor, HELD);
+		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
+		expect(await approveVisitPhoto(env.DB, held)).toBe(true);
+		expect(await approveVisitPhoto(env.DB, held)).toBe(false);
+		expect(await rejectVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
+		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(true);
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({
+			photo_key: null,
+			photo_status: 'rejected',
+			moderation_reason: 'Removed by a moderator.'
+		});
+		expect(await storedObjects(held)).toBe(0);
+		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
+
+		const other = await makeUser();
+		const second = await visitWithPhoto(bench.id, other, HELD);
+		expect(await rejectVisitPhoto(env.DB, env.PHOTOS, second)).toBe(true);
+		expect(await visitRow(bench.id, other.id)).toMatchObject({
+			photo_key: null,
+			photo_status: 'rejected',
+			moderation_reason: 'Rejected by a moderator.'
+		});
+		expect(await storedObjects(second)).toBe(0);
+	});
+
+	it('approving a held photo leaves missing reports alone', async () => {
+		const bench = await makeBench();
+		const key = await visitWithPhoto(bench.id, await makeUser(), HELD);
+		await flagMissing(env.DB, bench.id, (await makeUser()).id);
+		await flagMissing(env.DB, bench.id, (await makeUser()).id);
+		expect(await approveVisitPhoto(env.DB, key)).toBe(true);
+		expect(await missingCount(bench.id)).toBe(2);
+	});
+
+	it("lets admins see and remove the 21st visit's photo and a photo on a gone bench", async () => {
+		const admin = await makeUser({ role: 'admin' });
+		const bench = await makeBench();
+		const oldest = await visitWithPhoto(bench.id, await makeUser());
+		const later = Date.now() + 60_000;
+		for (let i = 0; i < 20; i++) await recordVisit(env.DB, bench.id, (await makeUser()).id, later + i);
+		expect((await getBenchDetail(env.DB, bench.id, null))!.visits.map((v) => v.photoKey)).not.toContain(oldest);
+		expect((await getBenchDetail(env.DB, bench.id, admin))!.visits.map((v) => v.photoKey)).toContain(oldest);
+		expect(await removeVisitPhoto(env.DB, env.PHOTOS, oldest)).toBe(true);
+
+		const goneBench = await makeBench();
+		const onGone = await visitWithPhoto(goneBench.id, await makeUser());
+		await setBenchStatus(env.DB, goneBench.id, 'gone', null);
+		expect((await getBenchDetail(env.DB, goneBench.id, admin))!.visits.map((v) => v.photoKey)).toContain(onGone);
+		expect(await removeVisitPhoto(env.DB, env.PHOTOS, onGone)).toBe(true);
+		expect(await storedObjects(onGone)).toBe(0);
+	});
+
+	it('bans a visitor found through their held photo, but never an admin', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const key = await visitWithPhoto(bench.id, visitor, HELD);
+		expect(await banVisitor(env.DB, env.PHOTOS, key)).toBe('banned');
+		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(visitor.id).first<{ banned: number }>();
+		expect(row!.banned).toBe(1);
+		expect(await storedObjects(key)).toBe(0);
+
+		const admin = await makeUser({ role: 'admin' });
+		const adminKey = await visitWithPhoto(bench.id, admin, HELD);
+		expect(await banVisitor(env.DB, env.PHOTOS, adminKey)).toBe('is_admin');
+		expect(await banVisitor(env.DB, env.PHOTOS, crypto.randomUUID())).toBe('stale');
+	});
+
+	it('bans nobody from a card whose photo has since been approved, replaced or removed', async () => {
+		const isBanned = async (user: User) =>
+			(await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(user.id).first<{ banned: number }>())!.banned === 1;
+		const bench = await makeBench();
+
+		const approved = await makeUser();
+		const approvedKey = await visitWithPhoto(bench.id, approved, HELD);
+		expect(await approveVisitPhoto(env.DB, approvedKey)).toBe(true);
+		expect(await banVisitor(env.DB, env.PHOTOS, approvedKey)).toBe('stale');
+		expect(await isBanned(approved)).toBe(false);
+		expect(await storedObjects(approvedKey)).toBe(2);
+
+		const replaced = await makeUser();
+		const oldKey = await visitWithPhoto(bench.id, replaced, HELD);
+		const newKey = await visitWithPhoto(bench.id, replaced, HELD);
+		expect(newKey).not.toBe(oldKey);
+		expect(await banVisitor(env.DB, env.PHOTOS, oldKey)).toBe('stale');
+		expect(await isBanned(replaced)).toBe(false);
+		expect(await visitRow(bench.id, replaced.id)).toMatchObject({ photo_key: newKey, photo_status: 'pending' });
+
+		const rejected = await makeUser();
+		const rejectedKey = await visitWithPhoto(bench.id, rejected, HELD);
+		expect(await rejectVisitPhoto(env.DB, env.PHOTOS, rejectedKey)).toBe(true);
+		expect(await banVisitor(env.DB, env.PHOTOS, rejectedKey)).toBe('stale');
+		expect(await isBanned(rejected)).toBe(false);
+
+		const removed = await makeUser();
+		const removedKey = await visitWithPhoto(bench.id, removed, HELD);
+		expect(await removeVisit(env.DB, env.PHOTOS, bench.id, removed.id)).toBe(true);
+		expect(await banVisitor(env.DB, env.PHOTOS, removedKey)).toBe('stale');
+		expect(await isBanned(removed)).toBe(false);
+	});
+});
+```
+
+Run: `npx vitest run test/visit-lifecycle.test.ts`
+Expected: FAIL (the new lifecycle functions are not exported).
+
+- [ ] **Step 2: Clean up visits on deletion and ban, and add the admin visit photo actions**
+
+In `app/.server/lifecycle.ts`:
+
+1. Replace the imports with:
+
+```ts
+import { getBench, setBenchStatus } from './benches';
+import { deletePhotos } from './photos';
+import { QUEUE_REVISION } from './reports';
+import { subjectKeyFor } from './subject';
+import type { User } from './types';
+import { deleteVisit, markVisitPhotoPublished, markVisitPhotoRejected } from './visits';
+```
+
+2. Replace `removeBench` with:
+
+```ts
+export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: string, actor: User): Promise<boolean> {
+	const bench = await getBench(db, benchId);
+	if (!bench) return false;
+	if (bench.userId !== actor.id && actor.role !== 'admin') return false;
+	// One transaction: the visit photos listed are exactly the ones whose rows the delete removes (visits cascade).
+	const [visitPhotos] = await db.batch<{ photo_key: string }>([
+		db.prepare('SELECT photo_key FROM visits WHERE bench_id = ? AND photo_key IS NOT NULL').bind(benchId),
+		db.prepare('DELETE FROM benches WHERE id = ?').bind(benchId)
+	]);
+	await tryDeletePhotos(bucket, bench.photoKey);
+	for (const { photo_key } of visitPhotos.results) await tryDeletePhotos(bucket, photo_key);
+	return true;
+}
+```
+
+3. Replace `banSubject` with:
+
+```ts
+async function banSubject(db: D1Database, bucket: R2Bucket, sub: string): Promise<void> {
+	const subjectKey = await subjectKeyFor(sub);
+	const owner = '(SELECT id FROM users WHERE google_sub = ?)';
+	const results = await db.batch<{ photo_key: string }>([
+		db.prepare('INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) VALUES (?, ?)').bind(subjectKey, Date.now()),
+		db.prepare('UPDATE users SET banned = 1 WHERE google_sub = ?').bind(sub),
+		db.prepare(`DELETE FROM sessions WHERE user_id IN ${owner}`).bind(sub),
+		db.prepare(`UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id IN ${owner}`).bind(sub),
+		// The user's own visits and flags go. Other people's visits to the user's benches stay; those benches are
+		// now rejected, so their visit photos are hidden by the access rules.
+		db.prepare(`SELECT photo_key FROM visits WHERE user_id IN ${owner} AND photo_key IS NOT NULL`).bind(sub),
+		db.prepare(`DELETE FROM visits WHERE user_id IN ${owner}`).bind(sub),
+		db.prepare(`DELETE FROM missing_reports WHERE user_id IN ${owner}`).bind(sub)
+	]);
+	const visitPhotos = results[4].results;
+	// Read after the batch: a suspended account cannot add benches, so this list is complete.
+	const { results: benchPhotos } = await db
+		.prepare(`SELECT photo_key FROM benches WHERE user_id IN ${owner}`)
+		.bind(sub)
+		.all<{ photo_key: string }>();
+	for (const { photo_key } of [...benchPhotos, ...visitPhotos]) await tryDeletePhotos(bucket, photo_key);
+}
+```
+
+4. After `banBenchOwner`, add:
+
+```ts
+/** `stale`: the held photo the admin saw has since been approved, replaced or removed. */
+export type VisitorBanResult = 'banned' | 'is_admin' | 'stale';
+
+/**
+ * Bans the visitor who uploaded a held visit photo. The subject is found only through that upload while it is
+ * still pending, joined to its user in one query, so a card for a photo that has since been approved, replaced or
+ * removed bans nobody. The ban itself is the same subject-based ban as for bench owners.
+ */
+export async function banVisitor(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<VisitorBanResult> {
+	const visitor = await db
+		.prepare(
+			"SELECT u.role, u.google_sub FROM visits v JOIN users u ON u.id = v.user_id WHERE v.photo_key = ? AND v.photo_status = 'pending'"
+		)
+		.bind(photoKey)
+		.first<{ role: string; google_sub: string }>();
+	if (!visitor) return 'stale';
+	if (visitor.role === 'admin') return 'is_admin';
+	await banSubject(db, bucket, visitor.google_sub);
+	return 'banned';
+}
+
+/** Publishes a visit photo still pending. False if it has changed since the admin's page loaded. */
+export function approveVisitPhoto(db: D1Database, photoKey: string): Promise<boolean> {
+	return markVisitPhotoPublished(db, photoKey);
+}
+
+/** Rejects a visit photo still pending, then deletes its objects. */
+export async function rejectVisitPhoto(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<boolean> {
+	const changed = await markVisitPhotoRejected(db, photoKey, 'Rejected by a moderator.', 'pending');
+	if (changed) await tryDeletePhotos(bucket, photoKey);
+	return changed;
+}
+
+/** Takes down a published visit photo, then deletes its objects. The visit itself stays. */
+export async function removeVisitPhoto(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<boolean> {
+	const changed = await markVisitPhotoRejected(db, photoKey, 'Removed by a moderator.', 'published');
+	if (changed) await tryDeletePhotos(bucket, photoKey);
+	return changed;
+}
+```
+
+5. Replace `deleteAccount` with:
+
+```ts
+export async function deleteAccount(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
+	// One transaction: the photo lists and the delete see the same rows, so an upload landing at that moment cannot
+	// leave photos behind. Benches, sessions, reports, visits and flags go with the user via ON DELETE CASCADE,
+	// including other people's visits to the user's benches.
+	const [benchPhotos, visitPhotos] = await db.batch<{ photo_key: string }>([
+		db.prepare('SELECT photo_key FROM benches WHERE user_id = ?').bind(userId),
+		db
+			.prepare(
+				`SELECT photo_key FROM visits
+				 WHERE photo_key IS NOT NULL AND (user_id = ?1 OR bench_id IN (SELECT id FROM benches WHERE user_id = ?1))`
+			)
+			.bind(userId),
+		db.prepare('DELETE FROM users WHERE id = ?').bind(userId)
+	]);
+	for (const { photo_key } of [...benchPhotos.results, ...visitPhotos.results]) await tryDeletePhotos(bucket, photo_key);
+}
+```
+
+`deleteBenchRow` in `benches.ts` stays (tests use it) but `lifecycle.ts` no longer imports it.
+
+Run: `npx vitest run test/visit-lifecycle.test.ts test/lifecycle.test.ts test/upload.test.ts`
+Expected: all PASS, including every v1 lifecycle test.
+
+- [ ] **Step 3: Add the shared confirmation dialog**
+
+Create `app/components/confirm-dialog.tsx`:
+
+```tsx
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "~/components/ui/alert-dialog";
+import { Button } from "~/components/ui/button";
+
+/** Asks before an action. `tone` "destructive" (the default) is for deletions. */
+export function ConfirmDialog({
+  trigger,
+  title,
+  description,
+  action,
+  onConfirm,
+  tone = "destructive",
+}: {
+  trigger: React.ReactElement;
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => void;
+  tone?: "default" | "destructive";
+}) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={trigger} />
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="ghost" />}>
+            Cancel
+          </AlertDialogClose>
+          <AlertDialogClose
+            render={
+              <Button
+                variant={tone === "destructive" ? "destructive" : "default"}
+              />
+            }
+            onClick={onConfirm}
+          >
+            {action}
+          </AlertDialogClose>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+```
+
+- [ ] **Step 4: Add the review queue actions and cards**
+
+Edit `app/routes/admin.tsx` in three places.
+
+1. Replace everything above `export async function action` (the imports, `meta` and `loader`) with:
+
+```tsx
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
+  FlagIcon,
+  MapPinOffIcon,
+  ShieldAlertIcon,
+  Trash2Icon,
+  UserXIcon,
+  XIcon,
+} from "lucide-react";
+import { useFetcher } from "react-router";
+import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
+import {
+  approveBench,
+  approveVisitPhoto,
+  banBenchOwner,
+  banVisitor,
+  rejectBench,
+  rejectVisitPhoto,
+  removeVisitPhoto,
+} from "~/.server/lifecycle";
+import {
+  clearMissingFlags,
+  type FlaggedBench,
+  listFlaggedBenches,
+  markGone,
+} from "~/.server/missing";
+import { listQueue, type QueueItem } from "~/.server/reports";
+import {
+  type HeldVisitPhoto,
+  listHeldVisitPhotos,
+  listPublishedVisitPhotosOfQueuedBenches,
+  type QueuedBenchVisitPhoto,
+} from "~/.server/visits";
+import { AppHeader } from "~/components/app-header";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Card, CardFooter, CardPanel } from "~/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { formatMonth } from "~/lib/format";
+import type { Route } from "./+types/admin";
+
+export function meta() {
+  return [{ title: "Review queue · GeoBenching" }];
+}
+
+export async function loader({ context }: Route.LoaderArgs) {
+  requireAdmin(context);
+  const db = bindings().DB;
+  const [queue, heldPhotos, flagged, queuedVisitPhotos] = await Promise.all([
+    listQueue(db),
+    listHeldVisitPhotos(db),
+    listFlaggedBenches(db),
+    listPublishedVisitPhotosOfQueuedBenches(db),
+  ]);
+  return { queue, heldPhotos, flagged, queuedVisitPhotos };
+}
+
+```
+
+2. Replace the whole `action` function with:
+
+```tsx
+/** Returned when what the admin saw has changed since the page loaded. */
+const stale = () =>
+  Response.json(
+    {
+      message:
+        "This has changed since the page loaded. Reload and review it again.",
+    },
+    { status: 409 },
+  );
+
+export async function action({ request, context }: Route.ActionArgs) {
+  requireSameOrigin(request);
+  requireAdmin(context);
+  const env = bindings();
+  const form = await request.formData();
+  const text = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" && value ? value : null;
+  };
+  const benchId = text("benchId");
+  const photoKey = text("photoKey");
+  const revision = text("revision");
+
+  switch (text("intent")) {
+    case "approve": {
+      if (!benchId || !revision) break;
+      // False means the bench changed after this page was loaded, for example new reports arrived.
+      if (!(await approveBench(env.DB, benchId, revision))) return stale();
+      return { ok: true };
+    }
+    case "reject":
+      if (!benchId) break;
+      await rejectBench(env.DB, env.PHOTOS, benchId);
+      return { ok: true };
+    case "ban":
+      if (!benchId) break;
+      // Anything but "banned" (bench or owner gone, or the owner is an admin) is reported as a failure.
+      if ((await banBenchOwner(env.DB, env.PHOTOS, benchId)) !== "banned")
+        break;
+      return { ok: true };
+    case "approveVisitPhoto":
+      if (!photoKey) break;
+      return (await approveVisitPhoto(env.DB, photoKey))
+        ? { ok: true }
+        : stale();
+    case "rejectVisitPhoto":
+      if (!photoKey) break;
+      return (await rejectVisitPhoto(env.DB, env.PHOTOS, photoKey))
+        ? { ok: true }
+        : stale();
+    case "removeVisitPhoto":
+      if (!photoKey) break;
+      return (await removeVisitPhoto(env.DB, env.PHOTOS, photoKey))
+        ? { ok: true }
+        : stale();
+    case "banVisitor": {
+      if (!photoKey) break;
+      const result = await banVisitor(env.DB, env.PHOTOS, photoKey);
+      // The held photo was approved, replaced or removed after the page loaded: nobody is banned.
+      if (result === "stale") return stale();
+      // The visitor is an admin.
+      if (result !== "banned") break;
+      return { ok: true };
+    }
+    case "markGone":
+      if (!benchId || !revision) break;
+      return (await markGone(env.DB, benchId, revision))
+        ? { ok: true }
+        : stale();
+    case "clearMissing":
+      if (!benchId || !revision) break;
+      return (await clearMissingFlags(env.DB, benchId, revision))
+        ? { ok: true }
+        : stale();
+  }
+  return Response.json(
+    { message: "That action could not be carried out." },
+    { status: 400 },
+  );
+}
+```
+
+The v1 approve message changes from "This bench has changed…" to the shared "This has changed since the page loaded. Reload and review it again."
+
+3. Replace everything from `function QueueCard({ item }: { item: QueueItem }) {` to the end of the file with:
+
+```tsx
+/** The main photo with the thumbnail inset: the thumbnail is a separate upload and is published too, so it is reviewed as well. */
+function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
+  return (
+    <div className="relative">
+      <a href={`/photos/${photoKey}/main`} target="_blank" rel="noopener">
+        <img
+          src={`/photos/${photoKey}/main`}
+          alt={alt}
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+      </a>
+      <a
+        href={`/photos/${photoKey}/thumb`}
+        target="_blank"
+        rel="noopener"
+        className="absolute bottom-2 left-2"
+      >
+        <img
+          src={`/photos/${photoKey}/thumb`}
+          alt="Thumbnail as it will be published"
+          className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
+        />
+      </a>
+    </div>
+  );
+}
+
+const messageOf = (data: unknown) =>
+  (data as { message?: string } | undefined)?.message;
+
+/** A published visit photo on a reported bench, with "Remove photo". */
+function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  return (
+    <li className="flex flex-col gap-1">
+      <a href={`/photos/${photo.photoKey}/main`} target="_blank" rel="noopener">
+        <img
+          src={`/photos/${photo.photoKey}/thumb`}
+          alt={`Taken by ${photo.visitorName}`}
+          className="aspect-square w-full rounded-lg bg-muted object-cover"
+        />
+      </a>
+      <p className="truncate text-muted-foreground text-xs">
+        {photo.visitorName}
+      </p>
+      <ConfirmDialog
+        trigger={
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+            Remove photo
+          </Button>
+        }
+        title="Remove this photo?"
+        description="The visit stays, but this photo is deleted. This cannot be undone."
+        action="Remove photo"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "removeVisitPhoto", photoKey: photo.photoKey },
+            { method: "post" },
+          )
+        }
+      />
+      {message && (
+        <p className="text-destructive-foreground text-xs">{message}</p>
+      )}
+    </li>
+  );
+}
+
+function QueueCard({
+  item,
+  visitPhotos,
+}: {
+  item: QueueItem;
+  visitPhotos: QueuedBenchVisitPhoto[];
+}) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "approve" | "reject" | "ban") =>
+    fetcher.submit(
+      { intent, benchId: item.id, revision: item.revision },
+      { method: "post" },
+    );
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <PhotoPair photoKey={item.photoKey} alt="Submitted bench" />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">{item.note ?? "No note"}</p>
+            <p className="text-muted-foreground text-sm">
+              Added by {item.ownerName}
+            </p>
+          </div>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("ban")}
+              >
+                <UserXIcon />
+                Ban {item.ownerName} and reject all their benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+
+        {item.reportReasons.length > 0 ? (
+          <Alert variant="error">
+            <FlagIcon />
+            <AlertTitle>
+              {item.reportReasons.length === 1
+                ? "Reported once"
+                : `Reported ${item.reportReasons.length} times`}
+            </AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc ps-4">
+                {item.reportReasons.map((reason, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: reasons are a static list with no ids and may repeat.
+                  <li key={index}>{reason}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert variant="warning">
+            <ShieldAlertIcon />
+            <AlertTitle>Held by the automated check</AlertTitle>
+            <AlertDescription>
+              {item.moderationReason ?? "No reason was recorded."}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {visitPhotos.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="font-medium text-sm">Visit photos</p>
+            <ul className="grid grid-cols-3 gap-2">
+              {visitPhotos.map((photo) => (
+                <VisitPhotoTile key={photo.photoKey} photo={photo} />
+              ))}
+            </ul>
+          </div>
+        )}
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("reject")}
+        >
+          <XIcon />
+          Reject
+        </Button>
+        <Button disabled={busy} onClick={() => send("approve")}>
+          <CheckIcon />
+          Approve
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (
+    intent: "approveVisitPhoto" | "rejectVisitPhoto" | "banVisitor",
+  ) => fetcher.submit({ intent, photoKey: item.photoKey }, { method: "post" });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <PhotoPair
+          photoKey={item.photoKey}
+          alt={`The bench, taken by ${item.visitorName}`}
+        />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">Visit photo by {item.visitorName}</p>
+            <p className="truncate text-muted-foreground text-sm">
+              At {item.benchNote ?? "a bench with no note"}
+            </p>
+          </div>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("banVisitor")}
+              >
+                <UserXIcon />
+                Ban {item.visitorName}, removing their visits and benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+        <Alert variant="warning">
+          <ShieldAlertIcon />
+          <AlertTitle>Held by the automated check</AlertTitle>
+          <AlertDescription>
+            {item.moderationReason ??
+              "No decision was recorded. The check may not have finished."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("rejectVisitPhoto")}
+        >
+          <XIcon />
+          Reject photo
+        </Button>
+        <Button disabled={busy} onClick={() => send("approveVisitPhoto")}>
+          <CheckIcon />
+          Approve photo
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function MissingCard({ item }: { item: FlaggedBench }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "markGone" | "clearMissing") =>
+    fetcher.submit(
+      { intent, benchId: item.benchId, revision: item.revision },
+      { method: "post" },
+    );
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <img
+          src={`/photos/${item.photoKey}/main`}
+          alt={item.note ?? "A bench"}
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+        <p className="font-medium">{item.note ?? "No note"}</p>
+        <Alert variant="warning">
+          <MapPinOffIcon />
+          <AlertTitle>Reported missing by {item.reportCount} people</AlertTitle>
+          <AlertDescription>
+            {item.lastVisited
+              ? `Last visited ${formatMonth(item.lastVisited)}.`
+              : "Nobody has recorded a visit."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      {message && (
+        <p className="text-destructive-foreground text-sm">{message}</p>
+      )}
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => send("clearMissing")}
+        >
+          Clear flag
+        </Button>
+        <Button
+          variant="destructive"
+          disabled={busy}
+          onClick={() => send("markGone")}
+        >
+          <MapPinOffIcon />
+          Mark as gone
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+export default function Admin({ loaderData }: Route.ComponentProps) {
+  const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
+  const total = queue.length + heldPhotos.length + flagged.length;
+
+  return (
+    <div className="min-h-dvh">
+      <AppHeader title="Review queue" />
+      <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
+        <p className="text-muted-foreground text-sm">
+          {total === 1 ? "1 item is" : `${total} items are`} waiting for a
+          decision.
+        </p>
+
+        {total === 0 && (
+          <Empty className="py-16">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleCheckIcon />
+              </EmptyMedia>
+              <EmptyTitle>All clear</EmptyTitle>
+              <EmptyDescription>
+                Nothing is waiting for review.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+
+        {queue.map((item) => (
+          <QueueCard
+            key={item.id}
+            item={item}
+            visitPhotos={queuedVisitPhotos.filter(
+              (photo) => photo.benchId === item.id,
+            )}
+          />
+        ))}
+        {heldPhotos.map((item) => (
+          <HeldVisitPhotoCard key={item.photoKey} item={item} />
+        ))}
+        {flagged.map((item) => (
+          <MissingCard key={item.benchId} item={item} />
+        ))}
+      </main>
+    </div>
+  );
+}
+```
+
+Run: `npm run check:fix && npm run typecheck`
+Expected: no errors.
+
+- [ ] **Step 5: Check the review queue in a real browser**
+
+Nothing can create a visit yet, so seed the rows by hand. Follow "Local browser check" (steps 1 to 5), then:
+
+1. As Ada, open a bench on the map and copy its id from the network tab's `/api/benches?bbox=…` response. With `<id>` set to it, run:
+
+```bash
+npx wrangler d1 execute geobenching --local --command "INSERT INTO visits (bench_id, user_id, visited_at, photo_key, photo_status, moderation_reason) VALUES ('<id>', 'local-tom', 1766300000000, '00000000-0000-4000-8000-000000000001', 'pending', 'Held for review.'); INSERT INTO missing_reports (id, bench_id, user_id, created_at) VALUES ('m1-<id>', '<id>', 'local-ada', 1766300000000), ('m2-<id>', '<id>', 'local-tom', 1766300000000);"
+```
+
+2. As Grace (admin), `/admin` shows a held visit photo card ("Visit photo by Tom", "Held for review.") and a flagged-bench card ("Reported missing by 2 people", "Last visited December 2025."). The held photo itself does not load: `/photos` serves visit photos from Task 5, and this key has no stored objects.
+3. Open `/admin` in a second tab. In the first, **Approve photo**: the card goes. In the second tab, the menu's **Ban Tom, removing their visits and benches**: the card shows "This has changed since the page loaded. Reload and review it again." and Tom is not banned (`npx wrangler d1 execute geobenching --local --command "SELECT banned FROM users WHERE id = 'local-tom'"` gives 0).
+4. On the flagged-bench card, **Clear flag** removes it. Insert the two `missing_reports` rows again with new ids, reload, and **Mark as gone**: the card goes and the bench leaves the map.
+5. No console errors or Content Security Policy violations on `/admin`.
+
+- [ ] **Step 6: Update the docs**
+
+In `docs/architecture.md`:
+
+1. Replace the `lifecycle.ts` row with: ``| `lifecycle.ts` | Remove a bench, approve, reject, ban, delete account; remove a visit; approve, reject and remove visit photos; ban a visitor. Every deletion lists the visit photos it makes unreachable in the same transaction and deletes them afterwards |``
+2. Routes table: replace the `/admin` description with `Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban`.
+3. Under "Moderation after publishing", add these bullets at the end:
+
+```markdown
+- Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo on a reported bench can be removed by an admin from that bench's card. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
+- A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
+- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench.
+```
+
+In `docs/decision-log.md` add to the section 7 table:
+
+```
+| 76 | Admin visit photo actions are keyed by the photo's key (fresh per upload) plus the state the admin saw; a visitor is banned only through a photo that is still pending, with the same subject-based ban and the same refusal to ban an admin. The actions and the queue cards ship before any route accepts a visit photo | One key names one upload, so a stale tab can never act on a newer photo or ban someone over a photo already decided; and no visit photo can exist that an admin cannot review or that a deletion or ban would leave behind | An admin who acts on an old page must reload |
+```
+
+- [ ] **Step 7: Run all the checks**
+
+Run every command in "Running the checks locally". Expected: all succeed.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add app/.server/lifecycle.ts app/components/confirm-dialog.tsx app/routes/admin.tsx test/visit-lifecycle.test.ts docs/architecture.md docs/decision-log.md
+git commit -m "feat: clean up visits on deletion and ban, and add the admin visit photo and missing actions and cards" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+- [ ] **Step 9: Open the pull request**
+
+```bash
+git push -u origin visits/4-lifecycle-admin
+```
+
+Open a PR into `main` titled "Bench visits 4/7: lifecycle, admin actions and review queue cards". Body: the deletion and ban changes, the new admin intents and their stale checks (including the ban that only resolves a still-pending upload), the new `/admin` cards, the browser check results with screenshots of each new card, and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
+
+---
+
+### Task 5: API routes and visit photo access
+
+Exposes visits and flags over HTTP and lets `/photos` serve visit photos. This is the first task that lets users upload a visit photo, so it comes after Task 4: deletions and bans already clean up visit photos, and held photos already have their cards on `/admin`. The request checks move into a framework-free `http.ts` that `guard.ts` also uses, and the three new resource routes hand everything to `bench-api.ts`. That keeps route behaviour (same origin, sign-in, suspension, methods, body cap) testable with real `Request` objects at the module level, which v1 could not do for its routes.
 
 **Files:**
 - Create: `app/.server/http.ts`
@@ -2555,7 +3604,7 @@ Exposes visits and flags over HTTP and lets `/photos` serve visit photos. The re
 - Docs: `docs/architecture.md`, `docs/decision-log.md`
 
 **Interfaces:**
-- Consumes: Task 2 `getBenchDetail`, `flagMissing`, `getVisitByPhotoKey`, `VisitPhotoOwner`, `PublicBench` counts; Task 3 `submitVisit`, `VisitDeps`, `VisitPhoto`, `removeVisit`.
+- Consumes: Task 2 `getBenchDetail`, `BenchDetail`, `flagMissing`, `getVisitByPhotoKey`, `VisitPhotoOwner`, `PublicBench` counts; Task 3 `submitVisit`, `VisitDeps`, `VisitPhoto`, `removeVisit`, test helpers `quietly`, `missingCount`.
 - Produces, in `app/.server/http.ts`:
   - `MAX_UPLOAD_BYTES = 2_000_000`
   - `deny(status: number, message: string): Response` (JSON `{ message }`)
@@ -2566,8 +3615,8 @@ Exposes visits and flags over HTTP and lets `/photos` serve visit photos. The re
   - `readFormCapped(request: Request, maxBytes?: number): Promise<FormData | Response>`
 - Produces, in `app/.server/bench-api.ts`:
   - `handleBenchDetail(request, benchId, viewer: User | null, db): Promise<Response>`
-  - `handleVisit(request, benchId, user: User | null, deps: VisitDeps): Promise<Response>`; POST responds `{ photo: VisitPhotoOutcome | null, detail: BenchDetail | null }`; DELETE responds 204
-  - `handleMissing(request, benchId, user: User | null, db): Promise<Response>`; responds `{ outcome: 'flagged' | 'already_flagged', detail: BenchDetail | null }`
+  - `handleVisit(request, benchId, user: User | null, deps: VisitDeps): Promise<Response>`; POST responds `{ photo: VisitPhotoOutcome | null, detail: BenchDetail | null }`, where `detail` is null when the visit was saved but reading the bench back failed (still 200); DELETE responds 204
+  - `handleMissing(request, benchId, user: User | null, db): Promise<Response>`; responds `{ outcome: 'flagged' | 'already_flagged', detail: BenchDetail | null }`, `detail` null in the same way
 - Produces, in `app/.server/access.ts`: `type PhotoAccess = 'public' | 'private' | null`; `visitPhotoAccess(visit: VisitPhotoOwner, viewer: User | null): PhotoAccess`
 - Produces over HTTP: `GET /api/benches/:id`, `POST|DELETE /api/benches/:id/visit`, `POST /api/benches/:id/missing`; each bbox feature's properties gain `visitCount`, `lastVisited`, `missing`.
 
@@ -2615,7 +3664,11 @@ describe('request checks', () => {
 		expect(tooLarge instanceof Response && tooLarge.status).toBe(400);
 
 		const garbage = await readFormCapped(
-			new Request('https://a.test/x', { method: 'POST', body: 'not a form', headers: { 'content-type': 'multipart/form-data; boundary=x' } })
+			new Request('https://a.test/x', {
+				method: 'POST',
+				body: 'not a form',
+				headers: { 'content-type': 'multipart/form-data; boundary=x' }
+			})
 		);
 		expect(garbage instanceof Response && (await garbage.json())).toEqual({ message: 'The upload could not be read.' });
 	});
@@ -2726,9 +3779,33 @@ import { handleBenchDetail, handleMissing, handleVisit } from '../app/.server/be
 import { setBenchStatus } from '../app/.server/benches';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { recordVisit } from '../app/.server/visits';
-import { buildJpeg, makeBench, makeUser, visitRow } from './helpers';
+import { buildJpeg, makeBench, makeUser, missingCount, quietly, visitRow } from './helpers';
 
 const ORIGIN = 'https://bench.test';
+
+/** A database whose reads fail once a batch has committed: the write succeeds, then reading the bench back throws. */
+function failingAfterWrite(db: D1Database): D1Database {
+	let written = false;
+	return new Proxy(db, {
+		get(target, prop) {
+			if (prop === 'batch') {
+				return async (statements: D1PreparedStatement[]) => {
+					const results = await target.batch(statements);
+					written = true;
+					return results;
+				};
+			}
+			if (prop === 'prepare') {
+				return (sql: string) => {
+					if (written) throw new Error('D1 is unavailable');
+					return target.prepare(sql);
+				};
+			}
+			const value = Reflect.get(target, prop);
+			return typeof value === 'function' ? value.bind(target) : value;
+		}
+	});
+}
 const deps = () => ({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(CLEAN) });
 const url = (benchId: string, tail = '') => `${ORIGIN}/api/benches/${benchId}${tail}`;
 
@@ -2740,8 +3817,10 @@ function request(method: string, target: string, init: { body?: BodyInit; origin
 
 function photoForm(parts: { main?: boolean; thumb?: boolean } = { main: true, thumb: true }) {
 	const form = new FormData();
-	if (parts.main) form.set('main', new File([buildJpeg({ width: 1600, height: 1200 }) as Uint8Array<ArrayBuffer>], 'main.jpg', { type: 'image/jpeg' }));
-	if (parts.thumb) form.set('thumb', new File([buildJpeg({ width: 400, height: 300 }) as Uint8Array<ArrayBuffer>], 'thumb.jpg', { type: 'image/jpeg' }));
+	if (parts.main)
+		form.set('main', new File([buildJpeg({ width: 1600, height: 1200 }) as Uint8Array<ArrayBuffer>], 'main.jpg', { type: 'image/jpeg' }));
+	if (parts.thumb)
+		form.set('thumb', new File([buildJpeg({ width: 400, height: 300 }) as Uint8Array<ArrayBuffer>], 'thumb.jpg', { type: 'image/jpeg' }));
 	return form;
 }
 
@@ -2764,7 +3843,12 @@ describe('GET /api/benches/:id', () => {
 
 	it('shows a gone bench to admins', async () => {
 		const bench = await makeBench('gone');
-		const res = await handleBenchDetail(request('GET', url(bench.id), { origin: null }), bench.id, await makeUser({ role: 'admin' }), env.DB);
+		const res = await handleBenchDetail(
+			request('GET', url(bench.id), { origin: null }),
+			bench.id,
+			await makeUser({ role: 'admin' }),
+			env.DB
+		);
 		expect(res.status).toBe(200);
 		expect(await json(res)).toMatchObject({ status: 'gone' });
 	});
@@ -2809,6 +3893,20 @@ describe('/api/benches/:id/visit', () => {
 		const body = await json(res);
 		expect(body.photo).toBeNull();
 		expect(body.detail).toMatchObject({ visitCount: 1, myVisit: { photoKey: null } });
+	});
+
+	it('reports a saved visit as saved even when reading the bench back fails', async () => {
+		const bench = await makeBench();
+		const user = await makeUser();
+		const res = await quietly(() =>
+			handleVisit(request('POST', url(bench.id, '/visit'), { body: new FormData() }), bench.id, user, {
+				...deps(),
+				db: failingAfterWrite(env.DB)
+			})
+		);
+		expect(res.status).toBe(200);
+		expect(await json(res)).toEqual({ photo: null, detail: null });
+		expect(await visitRow(bench.id, user.id)).not.toBeNull();
 	});
 
 	it('records a visit with a photo', async () => {
@@ -2886,6 +3984,15 @@ describe('/api/benches/:id/missing', () => {
 		expect(await json(again)).toMatchObject({ outcome: 'already_flagged' });
 	});
 
+	it('reports a saved flag as saved even when reading the bench back fails', async () => {
+		const bench = await makeBench();
+		const user = await makeUser();
+		const res = await quietly(() => handleMissing(request('POST', url(bench.id, '/missing')), bench.id, user, failingAfterWrite(env.DB)));
+		expect(res.status).toBe(200);
+		expect(await json(res)).toEqual({ outcome: 'flagged', detail: null });
+		expect(await missingCount(bench.id)).toBe(1);
+	});
+
 	it('says 404 for an ineligible bench, even to someone who flagged it before it went', async () => {
 		const bench = await makeBench();
 		const user = await makeUser();
@@ -2918,7 +4025,7 @@ Expected: FAIL, cannot resolve `../app/.server/bench-api`.
 Create `app/.server/bench-api.ts`:
 
 ```ts
-import { getBenchDetail } from './benches';
+import { type BenchDetail, getBenchDetail } from './benches';
 import { crossSiteDenial, deny, methodNotAllowed, readFormCapped, signedIn } from './http';
 import { removeVisit } from './lifecycle';
 import { flagMissing } from './missing';
@@ -2927,6 +4034,19 @@ import { LIMITS } from './upload';
 import { submitVisit, type VisitDeps, type VisitPhoto } from './visit-upload';
 
 const NO_STORE = { 'cache-control': 'private, no-store' };
+
+/**
+ * The bench as the caller now sees it, read after a write has committed. A failed read must not turn a saved
+ * visit or flag into an error, so it gives null and the drawer fetches the detail again.
+ */
+async function detailAfterWrite(db: D1Database, benchId: string, user: User): Promise<BenchDetail | null> {
+	try {
+		return await getBenchDetail(db, benchId, user);
+	} catch (error) {
+		console.error('Reading the bench after a write failed', error);
+		return null;
+	}
+}
 
 /** GET /api/benches/:id: the drawer's data. Never cached: it depends on the caller. */
 export async function handleBenchDetail(request: Request, benchId: string, viewer: User | null, db: D1Database): Promise<Response> {
@@ -2967,8 +4087,8 @@ export async function handleVisit(request: Request, benchId: string, user: User 
 	if (result.kind === 'error') {
 		return Response.json({ message: result.message, resetAt: result.resetAt }, { status: result.httpStatus });
 	}
-	// The map updates the bench in place from these counts.
-	return Response.json({ photo: result.photo, detail: await getBenchDetail(deps.db, benchId, auth.user) });
+	// The visit is saved. The map updates the bench in place from these counts.
+	return Response.json({ photo: result.photo, detail: await detailAfterWrite(deps.db, benchId, auth.user) });
 }
 
 /** POST flags the bench as missing. */
@@ -2980,7 +4100,7 @@ export async function handleMissing(request: Request, benchId: string, user: Use
 	if (auth.denied) return auth.denied;
 	const outcome = await flagMissing(db, benchId, auth.user.id);
 	if (outcome === 'not_found') return deny(404, 'Bench not found.');
-	return Response.json({ outcome, detail: await getBenchDetail(db, benchId, auth.user) });
+	return Response.json({ outcome, detail: await detailAfterWrite(db, benchId, auth.user) });
 }
 ```
 
@@ -3344,7 +4464,7 @@ and change the `GET /api/benches?bbox=w,s,e,n` description to `GeoJSON of publis
 In `docs/decision-log.md` add to the section 7 table:
 
 ```
-| 76 | The new resource routes delegate the whole request to framework-free handlers in `bench-api.ts`; the request checks live in `http.ts`, which `guard.ts` now uses too | The tests cannot load React Router, so this is how route guards (origin, sign-in, suspension, methods, body cap) get tested | Two layers where v1 routes had one |
+| 77 | The new resource routes delegate the whole request to framework-free handlers in `bench-api.ts`; the request checks live in `http.ts`, which `guard.ts` now uses too | The tests cannot load React Router, so this is how route guards (origin, sign-in, suspension, methods, body cap) get tested | Two layers where v1 routes had one |
 ```
 
 - [ ] **Step 11: Run all the checks**
@@ -3361,512 +4481,33 @@ git commit -m "feat: add the bench detail, visit and missing-flag endpoints and 
 - [ ] **Step 13: Open the pull request**
 
 ```bash
-git push -u origin visits/4-api
+git push -u origin visits/5-api
 ```
 
-Open a PR into `main` titled "Bench visits 4/7: API routes and visit photo access". Body: the endpoints and their guards, the access table, the `guard.ts` refactor (behaviour unchanged), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
-
----
-
-### Task 5: Lifecycle and admin actions for visits
-
-Deleting a bench or an account and banning a user now clean up visits and their photos; admins can approve, reject and remove visit photos, ban a visitor, mark a flagged bench gone and clear a flag. The admin action handles the new intents; the cards that send them come in Task 7, and the drawer's "Remove photo" in Task 6. Route-level admin guards are `requireSameOrigin` and `requireAdmin`, unchanged and covered by `test/http.test.ts`; the action itself stays thin, as in v1, and the lifecycle functions it calls are tested here.
-
-**Files:**
-- Modify: `app/.server/lifecycle.ts`
-- Modify: `app/routes/admin.tsx` (the `action` only)
-- Test: `test/visit-lifecycle.test.ts` (new)
-- Docs: `docs/architecture.md`, `docs/decision-log.md`
-
-**Interfaces:**
-- Consumes: Task 2 `markVisitPhotoPublished`, `markVisitPhotoRejected`, `markGone`, `clearMissingFlags`, `getBenchDetail`, `flagMissing`; Task 3 `submitVisit`, test helpers; Task 4 `servePhoto`.
-- Produces, in `app/.server/lifecycle.ts`:
-  - `removeBench`, `deleteAccount`, `banUser`, `banBenchOwner` (same signatures as v1) also delete visit photos as the spec says
-  - `approveVisitPhoto(db, photoKey): Promise<boolean>` (requires `pending`)
-  - `rejectVisitPhoto(db, bucket, photoKey): Promise<boolean>` (requires `pending`; reason "Rejected by a moderator.")
-  - `removeVisitPhoto(db, bucket, photoKey): Promise<boolean>` (requires `published`; reason "Removed by a moderator.")
-  - `banVisitor(db, bucket, photoKey): Promise<BanResult>`
-- Produces, on `/admin`'s action: intents `approveVisitPhoto`, `rejectVisitPhoto`, `removeVisitPhoto`, `banVisitor` (field `photoKey`) and `markGone`, `clearMissing` (fields `benchId`, `revision`). Stale requests return 409 `{ message }`; success returns `{ ok: true }`.
-
-- [ ] **Step 1: Write the failing lifecycle tests**
-
-Create `test/visit-lifecycle.test.ts`:
-
-```ts
-import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
-import { servePhoto } from '../app/.server/access';
-import { upsertGoogleUser } from '../app/.server/auth/users';
-import { getBenchDetail, setBenchStatus } from '../app/.server/benches';
-import {
-	approveVisitPhoto,
-	banUser,
-	banVisitor,
-	deleteAccount,
-	rejectVisitPhoto,
-	removeBench,
-	removeVisitPhoto
-} from '../app/.server/lifecycle';
-import { flagMissing } from '../app/.server/missing';
-import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
-import type { User, Verdict } from '../app/.server/types';
-import { submitVisit } from '../app/.server/visit-upload';
-import { recordVisit } from '../app/.server/visits';
-import { buildJpeg, makeBench, makeUser, missingCount, quietly, storedObjects, visitRow } from './helpers';
-
-/** Records a visit with a photo and returns its key. The bench must be published. */
-async function visitWithPhoto(benchId: string, visitor: User, verdict: Verdict = CLEAN): Promise<string> {
-	const result = await submitVisit({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict) }, visitor, benchId, {
-		main: buildJpeg(),
-		thumb: buildJpeg({ width: 400, height: 300 })
-	});
-	if (result.kind !== 'visited') throw new Error(result.message);
-	return (await visitRow(benchId, visitor.id))!.photo_key!;
-}
-
-const HELD: Verdict = { ...CLEAN, isBench: false };
-
-function failingBucket(): R2Bucket {
-	return new Proxy(env.PHOTOS, {
-		get(target, prop) {
-			if (prop === 'delete') return () => Promise.reject(new Error('r2 down'));
-			const value = Reflect.get(target, prop);
-			return typeof value === 'function' ? value.bind(target) : value;
-		}
-	});
-}
-
-describe('deletions and bans with visits', () => {
-	it("deleting a bench deletes its visitors' photos", async () => {
-		const bench = await makeBench();
-		const keys = [await visitWithPhoto(bench.id, await makeUser()), await visitWithPhoto(bench.id, await makeUser())];
-		expect(await removeBench(env.DB, env.PHOTOS, bench.id, bench.owner)).toBe(true);
-		for (const key of keys) expect(await storedObjects(key)).toBe(0);
-	});
-
-	it("deleting an account deletes the user's visit photos and the visit photos on the user's benches", async () => {
-		const user = await makeUser();
-		const own = await makeBench('published', user);
-		const elsewhere = await makeBench();
-		const onOwn = await visitWithPhoto(own.id, await makeUser());
-		const byUser = await visitWithPhoto(elsewhere.id, user);
-		const stranger = await makeUser();
-		const unrelated = await visitWithPhoto(elsewhere.id, stranger);
-
-		await deleteAccount(env.DB, env.PHOTOS, user.id);
-		expect(await storedObjects(onOwn)).toBe(0);
-		expect(await storedObjects(byUser)).toBe(0);
-		expect(await storedObjects(unrelated)).toBe(2);
-		expect(await visitRow(elsewhere.id, stranger.id)).not.toBeNull();
-		expect(await visitRow(elsewhere.id, user.id)).toBeNull();
-	});
-
-	it("deletes a visit photo that lands on the user's bench while the account is being deleted", async () => {
-		const user = await makeUser();
-		const own = await makeBench('published', user);
-		let lateKey = '';
-		const db = new Proxy(env.DB, {
-			get(target, prop) {
-				if (prop === 'batch') {
-					return async (statements: D1PreparedStatement[]) => {
-						if (!lateKey) lateKey = await visitWithPhoto(own.id, await makeUser());
-						return target.batch(statements);
-					};
-				}
-				const value = Reflect.get(target, prop);
-				return typeof value === 'function' ? value.bind(target) : value;
-			}
-		});
-		await deleteAccount(db, env.PHOTOS, user.id);
-		expect(lateKey).not.toBe('');
-		expect(await storedObjects(lateKey)).toBe(0);
-	});
-
-	it("a ban removes the user's visits, visit photos and flags, and keeps other people's visits to the user's benches", async () => {
-		const { user } = await upsertGoogleUser(env.DB, `g-${crypto.randomUUID()}`, 'Mallory');
-		const own = await makeBench('published', user);
-		const elsewhere = await makeBench();
-		const flagged = await makeBench();
-		const byUser = await visitWithPhoto(elsewhere.id, user);
-		await flagMissing(env.DB, flagged.id, user.id);
-		const guest = await makeUser();
-		const guestKey = await visitWithPhoto(own.id, guest);
-
-		expect(await banUser(env.DB, env.PHOTOS, user.id)).toBe('banned');
-		expect(await visitRow(elsewhere.id, user.id)).toBeNull();
-		expect(await storedObjects(byUser)).toBe(0);
-		expect(await missingCount(flagged.id)).toBe(0);
-		// The guest's visit stays, but the bench is now rejected, so the photo is only for the guest and admins.
-		expect(await visitRow(own.id, guest.id)).not.toBeNull();
-		expect(await storedObjects(guestKey)).toBe(2);
-		const res = await servePhoto(env.DB, env.PHOTOS, null, guestKey, 'main');
-		expect(res.status).toBe(404);
-	});
-
-	it('keeps the database changes when deleting visit photos fails', async () => {
-		await quietly(async () => {
-			const bench = await makeBench();
-			const key = await visitWithPhoto(bench.id, await makeUser());
-			expect(await removeVisitPhoto(env.DB, failingBucket(), key)).toBe(true);
-			expect(await removeBench(env.DB, failingBucket(), bench.id, bench.owner)).toBe(true);
-		});
-	});
-});
-
-describe('admin visit photo actions', () => {
-	it('approves and rejects only a pending photo, and removes only a published one', async () => {
-		const bench = await makeBench();
-		const visitor = await makeUser();
-		const held = await visitWithPhoto(bench.id, visitor, HELD);
-		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
-		expect(await approveVisitPhoto(env.DB, held)).toBe(true);
-		expect(await approveVisitPhoto(env.DB, held)).toBe(false);
-		expect(await rejectVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
-		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(true);
-		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ photo_key: null, photo_status: 'rejected', moderation_reason: 'Removed by a moderator.' });
-		expect(await storedObjects(held)).toBe(0);
-		expect(await removeVisitPhoto(env.DB, env.PHOTOS, held)).toBe(false);
-
-		const other = await makeUser();
-		const second = await visitWithPhoto(bench.id, other, HELD);
-		expect(await rejectVisitPhoto(env.DB, env.PHOTOS, second)).toBe(true);
-		expect(await visitRow(bench.id, other.id)).toMatchObject({ photo_key: null, photo_status: 'rejected', moderation_reason: 'Rejected by a moderator.' });
-		expect(await storedObjects(second)).toBe(0);
-	});
-
-	it('approving a held photo leaves missing reports alone', async () => {
-		const bench = await makeBench();
-		const key = await visitWithPhoto(bench.id, await makeUser(), HELD);
-		await flagMissing(env.DB, bench.id, (await makeUser()).id);
-		await flagMissing(env.DB, bench.id, (await makeUser()).id);
-		expect(await approveVisitPhoto(env.DB, key)).toBe(true);
-		expect(await missingCount(bench.id)).toBe(2);
-	});
-
-	it("lets admins see and remove the 21st visit's photo and a photo on a gone bench", async () => {
-		const admin = await makeUser({ role: 'admin' });
-		const bench = await makeBench();
-		const oldest = await visitWithPhoto(bench.id, await makeUser());
-		const later = Date.now() + 60_000;
-		for (let i = 0; i < 20; i++) await recordVisit(env.DB, bench.id, (await makeUser()).id, later + i);
-		expect((await getBenchDetail(env.DB, bench.id, null))!.visits.map((v) => v.photoKey)).not.toContain(oldest);
-		expect((await getBenchDetail(env.DB, bench.id, admin))!.visits.map((v) => v.photoKey)).toContain(oldest);
-		expect(await removeVisitPhoto(env.DB, env.PHOTOS, oldest)).toBe(true);
-
-		const goneBench = await makeBench();
-		const onGone = await visitWithPhoto(goneBench.id, await makeUser());
-		await setBenchStatus(env.DB, goneBench.id, 'gone', null);
-		expect((await getBenchDetail(env.DB, goneBench.id, admin))!.visits.map((v) => v.photoKey)).toContain(onGone);
-		expect(await removeVisitPhoto(env.DB, env.PHOTOS, onGone)).toBe(true);
-		expect(await storedObjects(onGone)).toBe(0);
-	});
-
-	it('bans a visitor found through their held photo, but never an admin', async () => {
-		const bench = await makeBench();
-		const visitor = await makeUser();
-		const key = await visitWithPhoto(bench.id, visitor, HELD);
-		expect(await banVisitor(env.DB, env.PHOTOS, key)).toBe('banned');
-		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(visitor.id).first<{ banned: number }>();
-		expect(row!.banned).toBe(1);
-		expect(await storedObjects(key)).toBe(0);
-
-		const admin = await makeUser({ role: 'admin' });
-		const adminKey = await visitWithPhoto(bench.id, admin, HELD);
-		expect(await banVisitor(env.DB, env.PHOTOS, adminKey)).toBe('is_admin');
-		expect(await banVisitor(env.DB, env.PHOTOS, crypto.randomUUID())).toBe('not_found');
-	});
-});
-```
-
-Run: `npx vitest run test/visit-lifecycle.test.ts`
-Expected: FAIL (the new lifecycle functions are not exported).
-
-- [ ] **Step 2: Clean up visits on deletion and ban, and add the admin visit photo actions**
-
-In `app/.server/lifecycle.ts`:
-
-1. Replace the imports with:
-
-```ts
-import { getBench, setBenchStatus } from './benches';
-import { deletePhotos } from './photos';
-import { QUEUE_REVISION } from './reports';
-import { subjectKeyFor } from './subject';
-import type { User } from './types';
-import { deleteVisit, markVisitPhotoPublished, markVisitPhotoRejected } from './visits';
-```
-
-2. Replace `removeBench` with:
-
-```ts
-export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: string, actor: User): Promise<boolean> {
-	const bench = await getBench(db, benchId);
-	if (!bench) return false;
-	if (bench.userId !== actor.id && actor.role !== 'admin') return false;
-	// One transaction: the visit photos listed are exactly the ones whose rows the delete removes (visits cascade).
-	const [visitPhotos] = await db.batch<{ photo_key: string }>([
-		db.prepare('SELECT photo_key FROM visits WHERE bench_id = ? AND photo_key IS NOT NULL').bind(benchId),
-		db.prepare('DELETE FROM benches WHERE id = ?').bind(benchId)
-	]);
-	await tryDeletePhotos(bucket, bench.photoKey);
-	for (const { photo_key } of visitPhotos.results) await tryDeletePhotos(bucket, photo_key);
-	return true;
-}
-```
-
-3. Replace `banSubject` with:
-
-```ts
-async function banSubject(db: D1Database, bucket: R2Bucket, sub: string): Promise<void> {
-	const subjectKey = await subjectKeyFor(sub);
-	const owner = '(SELECT id FROM users WHERE google_sub = ?)';
-	const results = await db.batch<{ photo_key: string }>([
-		db.prepare('INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) VALUES (?, ?)').bind(subjectKey, Date.now()),
-		db.prepare('UPDATE users SET banned = 1 WHERE google_sub = ?').bind(sub),
-		db.prepare(`DELETE FROM sessions WHERE user_id IN ${owner}`).bind(sub),
-		db.prepare(`UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id IN ${owner}`).bind(sub),
-		// The user's own visits and flags go. Other people's visits to the user's benches stay; those benches are
-		// now rejected, so their visit photos are hidden by the access rules.
-		db.prepare(`SELECT photo_key FROM visits WHERE user_id IN ${owner} AND photo_key IS NOT NULL`).bind(sub),
-		db.prepare(`DELETE FROM visits WHERE user_id IN ${owner}`).bind(sub),
-		db.prepare(`DELETE FROM missing_reports WHERE user_id IN ${owner}`).bind(sub)
-	]);
-	const visitPhotos = results[4].results;
-	// Read after the batch: a suspended account cannot add benches, so this list is complete.
-	const { results: benchPhotos } = await db.prepare(`SELECT photo_key FROM benches WHERE user_id IN ${owner}`).bind(sub).all<{ photo_key: string }>();
-	for (const { photo_key } of [...benchPhotos, ...visitPhotos]) await tryDeletePhotos(bucket, photo_key);
-}
-```
-
-4. After `banBenchOwner`, add:
-
-```ts
-/**
- * Bans the visitor who uploaded a visit photo. The visit, the visitor's role and the Google account are read in
- * one query, then the ban is the same subject-based ban as for bench owners.
- */
-export async function banVisitor(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<BanResult> {
-	const visitor = await db
-		.prepare('SELECT u.role, u.google_sub FROM visits v JOIN users u ON u.id = v.user_id WHERE v.photo_key = ?')
-		.bind(photoKey)
-		.first<{ role: string; google_sub: string }>();
-	if (!visitor) return 'not_found';
-	if (visitor.role === 'admin') return 'is_admin';
-	await banSubject(db, bucket, visitor.google_sub);
-	return 'banned';
-}
-
-/** Publishes a visit photo still pending. False if it has changed since the admin's page loaded. */
-export function approveVisitPhoto(db: D1Database, photoKey: string): Promise<boolean> {
-	return markVisitPhotoPublished(db, photoKey);
-}
-
-/** Rejects a visit photo still pending, then deletes its objects. */
-export async function rejectVisitPhoto(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<boolean> {
-	const changed = await markVisitPhotoRejected(db, photoKey, 'Rejected by a moderator.', 'pending');
-	if (changed) await tryDeletePhotos(bucket, photoKey);
-	return changed;
-}
-
-/** Takes down a published visit photo, then deletes its objects. The visit itself stays. */
-export async function removeVisitPhoto(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<boolean> {
-	const changed = await markVisitPhotoRejected(db, photoKey, 'Removed by a moderator.', 'published');
-	if (changed) await tryDeletePhotos(bucket, photoKey);
-	return changed;
-}
-```
-
-5. Replace `deleteAccount` with:
-
-```ts
-export async function deleteAccount(db: D1Database, bucket: R2Bucket, userId: string): Promise<void> {
-	// One transaction: the photo lists and the delete see the same rows, so an upload landing at that moment cannot
-	// leave photos behind. Benches, sessions, reports, visits and flags go with the user via ON DELETE CASCADE,
-	// including other people's visits to the user's benches.
-	const [benchPhotos, visitPhotos] = await db.batch<{ photo_key: string }>([
-		db.prepare('SELECT photo_key FROM benches WHERE user_id = ?').bind(userId),
-		db
-			.prepare(
-				`SELECT photo_key FROM visits
-				 WHERE photo_key IS NOT NULL AND (user_id = ?1 OR bench_id IN (SELECT id FROM benches WHERE user_id = ?1))`
-			)
-			.bind(userId),
-		db.prepare('DELETE FROM users WHERE id = ?').bind(userId)
-	]);
-	for (const { photo_key } of [...benchPhotos.results, ...visitPhotos.results]) await tryDeletePhotos(bucket, photo_key);
-}
-```
-
-`deleteBenchRow` in `benches.ts` stays (tests use it) but `lifecycle.ts` no longer imports it.
-
-Run: `npx vitest run test/visit-lifecycle.test.ts test/lifecycle.test.ts test/upload.test.ts`
-Expected: all PASS, including every v1 lifecycle test.
-
-- [ ] **Step 3: Handle the new admin intents**
-
-In `app/routes/admin.tsx`:
-
-1. Replace the two server imports with:
-
-```ts
-import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
-import {
-  approveBench,
-  approveVisitPhoto,
-  banBenchOwner,
-  banVisitor,
-  rejectBench,
-  rejectVisitPhoto,
-  removeVisitPhoto,
-} from "~/.server/lifecycle";
-import { clearMissingFlags, markGone } from "~/.server/missing";
-```
-
-2. Replace the whole `action` function with:
-
-```tsx
-/** Returned when what the admin saw has changed since the page loaded. */
-const stale = () =>
-  Response.json(
-    {
-      message:
-        "This has changed since the page loaded. Reload and review it again.",
-    },
-    { status: 409 },
-  );
-
-export async function action({ request, context }: Route.ActionArgs) {
-  requireSameOrigin(request);
-  requireAdmin(context);
-  const env = bindings();
-  const form = await request.formData();
-  const text = (name: string) => {
-    const value = form.get(name);
-    return typeof value === "string" && value ? value : null;
-  };
-  const benchId = text("benchId");
-  const photoKey = text("photoKey");
-  const revision = text("revision");
-
-  switch (text("intent")) {
-    case "approve": {
-      if (!benchId || !revision) break;
-      // False means the bench changed after this page was loaded, for example new reports arrived.
-      if (!(await approveBench(env.DB, benchId, revision))) return stale();
-      return { ok: true };
-    }
-    case "reject":
-      if (!benchId) break;
-      await rejectBench(env.DB, env.PHOTOS, benchId);
-      return { ok: true };
-    case "ban":
-      if (!benchId) break;
-      // Anything but "banned" (bench or owner gone, or the owner is an admin) is reported as a failure.
-      if ((await banBenchOwner(env.DB, env.PHOTOS, benchId)) !== "banned")
-        break;
-      return { ok: true };
-    case "approveVisitPhoto":
-      if (!photoKey) break;
-      return (await approveVisitPhoto(env.DB, photoKey))
-        ? { ok: true }
-        : stale();
-    case "rejectVisitPhoto":
-      if (!photoKey) break;
-      return (await rejectVisitPhoto(env.DB, env.PHOTOS, photoKey))
-        ? { ok: true }
-        : stale();
-    case "removeVisitPhoto":
-      if (!photoKey) break;
-      return (await removeVisitPhoto(env.DB, env.PHOTOS, photoKey))
-        ? { ok: true }
-        : stale();
-    case "banVisitor":
-      if (!photoKey) break;
-      if ((await banVisitor(env.DB, env.PHOTOS, photoKey)) !== "banned") break;
-      return { ok: true };
-    case "markGone":
-      if (!benchId || !revision) break;
-      return (await markGone(env.DB, benchId, revision))
-        ? { ok: true }
-        : stale();
-    case "clearMissing":
-      if (!benchId || !revision) break;
-      return (await clearMissingFlags(env.DB, benchId, revision))
-        ? { ok: true }
-        : stale();
-  }
-  return Response.json(
-    { message: "That action could not be carried out." },
-    { status: 400 },
-  );
-}
-```
-
-The v1 approve message changes from "This bench has changed…" to the shared "This has changed since the page loaded. Reload and review it again."
-
-Run: `npm run typecheck`
-Expected: no errors.
-
-- [ ] **Step 4: Update the docs**
-
-In `docs/architecture.md`:
-
-1. Replace the `lifecycle.ts` row with: ``| `lifecycle.ts` | Remove a bench, approve, reject, ban, delete account; remove a visit; approve, reject and remove visit photos; ban a visitor. Every deletion lists the visit photos it makes unreachable in the same transaction and deletes them afterwards |``
-2. Under "Moderation after publishing", add these bullets at the end:
-
-```markdown
-- Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo can be removed by an admin from the bench drawer or from a reported bench's card. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
-- A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
-- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench.
-```
-
-In `docs/decision-log.md` add to the section 7 table:
-
-```
-| 77 | Admin visit photo actions are keyed by the photo's key (fresh per upload) plus the state the admin saw; a visitor is banned through the photo, with the same subject-based ban and the same refusal to ban an admin | One key names one upload, so a stale tab can never act on a newer photo | An admin who acts on an old page must reload |
-```
-
-- [ ] **Step 5: Run all the checks**
-
-Run every command in "Running the checks locally". Expected: all succeed.
-
-- [ ] **Step 6: Commit**
-
-```bash
-git add app/.server/lifecycle.ts app/routes/admin.tsx test/visit-lifecycle.test.ts docs/architecture.md docs/decision-log.md
-git commit -m "feat: clean up visits on deletion and ban, and add admin visit photo and missing actions" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-```
-
-- [ ] **Step 7: Open the pull request**
-
-```bash
-git push -u origin visits/5-lifecycle
-```
-
-Open a PR into `main` titled "Bench visits 5/7: lifecycle and admin actions". Body: the deletion and ban changes, the new admin intents and their stale checks, a note that the queue cards arrive in 7/7, and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
+Open a PR into `main` titled "Bench visits 5/7: API routes and visit photo access". Body: the endpoints and their guards, that a saved visit or flag is never reported as a failure when the bench cannot be read back, the access table, the `guard.ts` refactor (behaviour unchanged), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
 
 ---
 
 ### Task 6: Map markers and the bench drawer
 
-Faded grey markers for benches reported missing, in-place marker updates, and a drawer that loads the bench detail and lets signed-in users visit, update their photo, remove their visit, flag the bench and report it. Admins can remove a visit photo from the drawer. There is no browser test runner in this repo, so the pure copy helper gets a unit test and the pages are checked by hand as in v1 ("Local browser check").
+Faded grey markers for benches reported missing, in-place marker updates that a late or cached area response cannot undo, and a drawer that loads the bench detail and lets signed-in users visit, update their photo, remove their visit, flag the bench and report it. The drawer lists every visit returned (name and month, with a thumbnail when there is a photo). Admins can remove a visit photo from the drawer, and `/?bench=<id>` opens a bench's drawer, which is how an admin reaches a bench just marked as gone. There is no browser test runner in this repo, so the pure copy helper gets a unit test and the pages are checked by hand as in v1 ("Local browser check").
 
 **Files:**
 - Modify: `app/lib/format.ts`
-- Create: `app/components/confirm-dialog.tsx`
 - Modify: `app/components/bench-map.tsx`
 - Create: `app/components/bench-drawer.tsx`
 - Modify: `app/routes/home.tsx`
+- Modify: `app/routes/admin.tsx` (the "Open bench" link after "Mark as gone")
 - Test: `test/format.test.ts` (new)
 - Docs: `docs/architecture.md`, `docs/decision-log.md`
 
 **Interfaces:**
-- Consumes: Task 4 HTTP API (`GET /api/benches/:id` → `BenchDetail`; `POST /api/benches/:id/visit` → `{ photo, detail }` or `{ message, resetAt }`; `DELETE` → 204; `POST /api/benches/:id/missing` → `{ outcome, detail }`; bbox features with `visitCount`, `lastVisited`, `missing`); Task 5 `/admin` intent `removeVisitPhoto` with `photoKey`; types `BenchDetail`, `PublicVisit` from `~/.server/benches` (type-only imports).
+- Consumes: Task 5 HTTP API (`GET /api/benches/:id` → `BenchDetail`, 404 for a bench the caller may not see, gone benches for admins; `POST /api/benches/:id/visit` → `{ photo, detail }` with `detail` possibly null, or `{ message, resetAt }`; `DELETE` → 204; `POST /api/benches/:id/missing` → `{ outcome, detail }`; bbox features with `visitCount`, `lastVisited`, `missing`); Task 4 `ConfirmDialog`, `/admin` intent `removeVisitPhoto` with `photoKey`, `MissingCard` and `Admin` in `app/routes/admin.tsx`; types `BenchDetail`, `PublicVisit` from `~/.server/benches` (type-only imports).
 - Produces:
   - `describeBench(b: { displayName: string; added: string; visitCount: number; lastVisited: string | null }): string` in `app/lib/format.ts`
-  - `ConfirmDialog({ trigger, title, description, action, onConfirm, tone? })` in `app/components/confirm-dialog.tsx` (Task 7 reuses it)
   - `BenchSummary` gains `visitCount`, `lastVisited`, `missing`; `BenchCounts`; `BenchMapHandle { updateBench(id, counts | null) }`; `BenchMap` takes `ref?: React.Ref<BenchMapHandle>`
   - `BenchDrawer({ bench, onClose, onChanged })` in `app/components/bench-drawer.tsx`
+  - `/?bench=<id>` opens that bench's drawer on load
 
 - [ ] **Step 1: Write the failing copy test**
 
@@ -3915,69 +4556,9 @@ export function describeBench(b: {
 Run: `npx vitest run test/format.test.ts`
 Expected: 2 tests PASS.
 
-- [ ] **Step 3: Add the shared confirmation dialog**
+- [ ] **Step 3: Teach the map about counts, missing benches and in-place updates**
 
-Create `app/components/confirm-dialog.tsx`:
-
-```tsx
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "~/components/ui/alert-dialog";
-import { Button } from "~/components/ui/button";
-
-/** Asks before an action. `tone` "destructive" (the default) is for deletions. */
-export function ConfirmDialog({
-  trigger,
-  title,
-  description,
-  action,
-  onConfirm,
-  tone = "destructive",
-}: {
-  trigger: React.ReactElement;
-  title: string;
-  description: string;
-  action: string;
-  onConfirm: () => void;
-  tone?: "default" | "destructive";
-}) {
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger render={trigger} />
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>
-            Cancel
-          </AlertDialogClose>
-          <AlertDialogClose
-            render={
-              <Button variant={tone === "destructive" ? "destructive" : "default"} />
-            }
-            onClick={onConfirm}
-          >
-            {action}
-          </AlertDialogClose>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
-  );
-}
-```
-
-- [ ] **Step 4: Teach the map about counts, missing benches and in-place updates**
-
-Replace `app/components/bench-map.tsx` with (changes from v1: the `BenchSummary` fields, `BenchCounts`, `BenchMapHandle`, the `ref` prop, the `current` collection kept for in-place updates, the grey faded paint for missing benches, and the new properties read on click):
+Replace `app/components/bench-map.tsx` with (changes from v1: the `BenchSummary` fields, `BenchCounts`, `BenchMapHandle`, the `ref` prop, the `current` collection kept for in-place updates, the `overrides` laid over every area response for two minutes so a late or cached response cannot bring back an old marker, the grey faded paint for missing benches, and the new properties read on click):
 
 ```tsx
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -4043,6 +4624,11 @@ const BLANK_STYLE: StyleSpecification = {
 const EMPTY: BenchCollection = { type: "FeatureCollection", features: [] };
 /** The most benches `/api/benches` returns for one box. */
 const MAX_FEATURES = 2000;
+/**
+ * How long a change made from the drawer outlives area responses: the area response's one-minute cache, plus a
+ * minute for a slow response.
+ */
+const OVERRIDE_MS = 2 * 60_000;
 const selectedFilter = (id: string | null) =>
   ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
 
@@ -4124,21 +4710,39 @@ export function BenchMap({
       let loaded: { box: Box; count: number } | null = null;
       // What the map is showing, so one bench can be changed in place after a visit, a flag or an admin action.
       let current: BenchCollection = EMPTY;
-      const show = (data: BenchCollection) => {
-        current = data;
-        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(data);
+      // Changes the server confirmed after a visit, a flag or an admin action, by bench id. An area response that
+      // was requested before the change, or comes from the browser cache, would otherwise bring back the old marker,
+      // so every change is laid over every area response for OVERRIDE_MS.
+      const overrides = new Map<
+        string,
+        { counts: BenchCounts | null; at: number }
+      >();
+      const withOverrides = (data: BenchCollection): BenchCollection => {
+        const now = Date.now();
+        for (const [id, change] of overrides) {
+          if (now - change.at > OVERRIDE_MS) overrides.delete(id);
+        }
+        if (overrides.size === 0) return data;
+        return {
+          ...data,
+          features: data.features.flatMap((f) => {
+            const change = overrides.get(f.properties.id);
+            if (!change) return [f];
+            if (!change.counts) return [];
+            return [
+              { ...f, properties: { ...f.properties, ...change.counts } },
+            ];
+          }),
+        };
       };
-      updateRef.current = (id, counts) =>
-        show({
-          ...current,
-          features: counts
-            ? current.features.map((f) =>
-                f.properties.id === id
-                  ? { ...f, properties: { ...f.properties, ...counts } }
-                  : f,
-              )
-            : current.features.filter((f) => f.properties.id !== id),
-        });
+      const show = (data: BenchCollection) => {
+        current = withOverrides(data);
+        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(current);
+      };
+      updateRef.current = (id, counts) => {
+        overrides.set(id, { counts, at: Date.now() });
+        show(current);
+      };
 
       const refresh = async () => {
         const b = m.getBounds();
@@ -4172,7 +4776,9 @@ export function BenchMap({
           show(features ? (data as BenchCollection) : EMPTY);
           loaded = {
             box,
-            count: features ? (data as BenchCollection).features.length : MAX_FEATURES,
+            count: features
+              ? (data as BenchCollection).features.length
+              : MAX_FEATURES,
           };
         } catch {
           // Aborted, offline or malformed: keep showing the benches already on the map.
@@ -4350,9 +4956,9 @@ export function BenchMap({
 Run: `npm run typecheck`
 Expected: no errors in `bench-map.tsx` (`home.tsx` still compiles: the new fields are only read, and `onSelect` receives the wider type).
 
-- [ ] **Step 5: Write the drawer**
+- [ ] **Step 4: Write the drawer**
 
-Create `app/components/bench-drawer.tsx`. It owns everything inside the drawer: loading the detail (ignoring responses for a bench the user has left), the visit sheet, the missing flag, the v1 report form and the admin "Remove photo".
+Create `app/components/bench-drawer.tsx`. It owns everything inside the drawer: loading the detail (shown only while that bench is open, but always passed to the map; one retry; "could not be loaded" kept apart from a 404), the list of visits, the visit sheet, the missing flag, the v1 report form and the admin "Remove photo".
 
 ```tsx
 import {
@@ -4398,6 +5004,7 @@ import { useUser } from "~/lib/session";
 
 type ReportState = "closed" | "open" | "sending" | "sent" | "failed";
 type SaveResult = { ok: boolean; message: string };
+type LoadResult = "loaded" | "not_found" | "failed";
 type VisitResponse = {
   message?: string;
   photo?: { status: string; message: string } | null;
@@ -4420,6 +5027,8 @@ export function BenchDrawer({
   const user = useUser();
   const isAdmin = user?.role === "admin";
   const [detail, setDetail] = useState<BenchDetail | null>(null);
+  /** The details could not be loaded, as opposed to the bench being gone. */
+  const [loadFailed, setLoadFailed] = useState(false);
   /** The visit photo shown large, or null for the bench's own photo. */
   const [shown, setShown] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -4434,30 +5043,58 @@ export function BenchDrawer({
   const removalFor = useRef<string | null>(null);
   const benchId = bench?.id ?? null;
 
-  /** Takes fresh data for a bench, unless the user has since opened another one. */
+  /**
+   * Takes fresh data for a bench. The map always hears about it, so its marker stays right even if the user has
+   * since opened another bench; the drawer only shows it while that bench is still open.
+   */
   const show = useCallback((id: string, next: BenchDetail | null) => {
-    if (openId.current !== id) return;
-    setDetail(next);
+    if (openId.current === id) setDetail(next);
     onChangedRef.current(id, next);
   }, []);
 
+  /**
+   * Fetches a bench's detail, trying once more if the request fails. Only a 404 means the bench is gone;
+   * "failed" means the details could not be loaded and nothing is known about the bench.
+   */
   const load = useCallback(
-    async (id: string, signal?: AbortSignal) => {
-      const res = await fetch(`/api/benches/${id}`, { signal }).catch(
-        () => null,
-      );
-      if (!res) return;
-      if (res.status === 404) return show(id, null);
-      if (!res.ok) return;
-      const next = (await res.json().catch(() => null)) as BenchDetail | null;
-      if (next) show(id, next);
+    async (id: string, signal?: AbortSignal): Promise<LoadResult> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetch(`/api/benches/${id}`, { signal }).catch(
+          () => null,
+        );
+        if (signal?.aborted) return "failed";
+        if (res?.status === 404) {
+          show(id, null);
+          return "not_found";
+        }
+        const next = res?.ok
+          ? ((await res.json().catch(() => null)) as BenchDetail | null)
+          : null;
+        if (next) {
+          show(id, next);
+          return "loaded";
+        }
+      }
+      return "failed";
     },
     [show],
+  );
+
+  /** Loads the open bench, saying so in the drawer when its details cannot be loaded. */
+  const reload = useCallback(
+    async (id: string, signal?: AbortSignal) => {
+      if (openId.current === id) setLoadFailed(false);
+      const result = await load(id, signal);
+      if (openId.current === id && !signal?.aborted)
+        setLoadFailed(result === "failed");
+    },
+    [load],
   );
 
   useEffect(() => {
     openId.current = benchId;
     setDetail(null);
+    setLoadFailed(false);
     setShown(null);
     setNotice(null);
     setBusy(false);
@@ -4466,9 +5103,9 @@ export function BenchDrawer({
     setReason("");
     if (!benchId) return;
     const controller = new AbortController();
-    load(benchId, controller.signal);
+    reload(benchId, controller.signal);
     return () => controller.abort();
-  }, [benchId, load]);
+  }, [benchId, reload]);
 
   // After an admin removes a visit photo, reload the bench so the photo leaves the drawer.
   useEffect(() => {
@@ -4477,13 +5114,22 @@ export function BenchDrawer({
     removalFor.current = null;
     if (removal.data.ok) {
       if (openId.current === id) setShown(null);
-      load(id);
+      reload(id);
     } else if (openId.current === id) {
       setNotice(removal.data.message ?? "The photo could not be removed.");
     }
-  }, [removal.state, removal.data, load]);
+  }, [removal.state, removal.data, reload]);
 
-  async function saveVisit(id: string, photo: File | null): Promise<SaveResult> {
+  /** Takes the bench returned with a saved change, or fetches it when the server could not read it back. */
+  async function changed(id: string, next: BenchDetail | null | undefined) {
+    if (next) show(id, next);
+    else await reload(id);
+  }
+
+  async function saveVisit(
+    id: string,
+    photo: File | null,
+  ): Promise<SaveResult> {
     const form = new FormData();
     if (photo) {
       const { main, thumb } = await prepareImages(photo);
@@ -4509,7 +5155,8 @@ export function BenchDrawer({
       };
     }
     if (!res.ok) return { ok: false, message: body.message ?? TRY_AGAIN };
-    show(id, body.detail ?? null);
+    // The visit is saved, whether or not the bench came back with it.
+    await changed(id, body.detail);
     const message = body.photo?.message ?? "Thanks for visiting.";
     if (openId.current === id) setNotice(message);
     return { ok: true, message };
@@ -4535,7 +5182,7 @@ export function BenchDrawer({
       return;
     }
     setNotice("Your visit has been removed.");
-    await load(id);
+    await reload(id);
   }
 
   async function flagMissing(id: string) {
@@ -4551,7 +5198,7 @@ export function BenchDrawer({
       return;
     }
     const body = (await res.json().catch(() => ({}))) as VisitResponse;
-    show(id, body.detail ?? null);
+    await changed(id, body.detail);
   }
 
   async function sendReport(id: string) {
@@ -4580,12 +5227,17 @@ export function BenchDrawer({
       visit.photoKey !== null,
   );
   const mine = detail?.myVisit ?? null;
+  // Every visit returned, with or without a photo. Visits have no id, so a key is built from what is shown.
+  const seen = new Map<string, number>();
+  const visits = (detail?.visits ?? []).map((visit) => {
+    const base = `${visit.displayName}|${visit.month}|${visit.photoKey ?? ""}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { key: `${base}|${n}`, visit };
+  });
 
   return (
-    <Drawer
-      open={bench !== null}
-      onOpenChange={(open) => !open && onClose()}
-    >
+    <Drawer open={bench !== null} onOpenChange={(open) => !open && onClose()}>
       <DrawerPopup showBar className="mx-auto max-w-lg">
         {bench && summary && (
           <>
@@ -4595,7 +5247,7 @@ export function BenchDrawer({
                   src={`/photos/${shown ?? bench.photoKey}/main`}
                   alt={
                     shown
-                      ? "A visitor's photo of the bench"
+                      ? "The bench, taken by a visitor"
                       : (bench.note ?? "A bench")
                   }
                   className="aspect-4/3 w-full rounded-xl bg-muted object-cover"
@@ -4654,7 +5306,43 @@ export function BenchDrawer({
                 </Alert>
               </DrawerPanel>
             )}
-            {user && detail && (
+            {loadFailed && (
+              <DrawerPanel className="flex items-center justify-between gap-2 py-0!">
+                <p className="text-muted-foreground text-sm" role="status">
+                  The bench's details could not be loaded.
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => reload(bench.id)}
+                >
+                  Try again
+                </Button>
+              </DrawerPanel>
+            )}
+            {visits.length > 0 && (
+              <DrawerPanel className="py-0!">
+                <ul className="flex flex-col gap-2" aria-label="Visits">
+                  {visits.map(({ key, visit }) => (
+                    <li key={key} className="flex items-center gap-2 text-sm">
+                      {visit.photoKey ? (
+                        <img
+                          src={`/photos/${visit.photoKey}/thumb`}
+                          alt=""
+                          className="size-8 shrink-0 rounded-md bg-muted object-cover"
+                        />
+                      ) : (
+                        <span className="size-8 shrink-0" />
+                      )}
+                      <span className="min-w-0 truncate">
+                        {visit.displayName}, {formatMonth(visit.month)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </DrawerPanel>
+            )}
+            {user && detail?.status === "published" && (
               <DrawerFooter>
                 <div className="flex w-full flex-col gap-3">
                   {notice && (
@@ -4915,7 +5603,7 @@ function VisitSheet({
           {preview && (
             <img
               src={preview}
-              alt="Your photo of the bench"
+              alt="The bench as you saw it"
               className="aspect-4/3 w-full rounded-xl object-cover"
             />
           )}
@@ -4964,13 +5652,13 @@ function VisitSheet({
 }
 ```
 
-- [ ] **Step 6: Use the drawer on the home page**
+- [ ] **Step 5: Use the drawer on the home page**
 
 Replace `app/routes/home.tsx` with:
 
 ```tsx
 import { CameraIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { BenchDetail } from "~/.server/benches";
 import { AppHeader } from "~/components/app-header";
@@ -4991,12 +5679,56 @@ export function meta() {
   ];
 }
 
+/** What the map would know about a bench, from its detail. */
+function summaryOf(detail: BenchDetail): BenchSummary {
+  return {
+    id: detail.id,
+    note: detail.note,
+    displayName: detail.displayName,
+    added: detail.added,
+    photoKey: detail.photoKey,
+    visitCount: detail.visitCount,
+    lastVisited: detail.lastVisited,
+    missing: detail.missing,
+  };
+}
+
 export default function Home() {
   const signedIn = useUser() !== null;
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialCentre = parseCentre(searchParams.get("at"));
+  const linkedBench = searchParams.get("bench");
   const [selected, setSelected] = useState<BenchSummary | null>(null);
   const map = useRef<BenchMapHandle>(null);
+
+  // `/?bench=<id>` opens that bench's drawer, for example from the review queue after "Mark as gone". The detail
+  // API answers 404 for a bench the viewer may not see, and then nothing opens.
+  useEffect(() => {
+    if (!linkedBench) return;
+    const controller = new AbortController();
+    fetch(`/api/benches/${encodeURIComponent(linkedBench)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<BenchDetail>) : null))
+      .then((detail) => {
+        if (detail) setSelected(summaryOf(detail));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [linkedBench]);
+
+  function close() {
+    setSelected(null);
+    if (linkedBench) {
+      setSearchParams(
+        (params) => {
+          params.delete("bench");
+          return params;
+        },
+        { replace: true },
+      );
+    }
+  }
 
   /** Keeps the marker in step with what the drawer learnt: new counts, or gone from the map. */
   function benchChanged(id: string, detail: BenchDetail | null) {
@@ -5010,7 +5742,8 @@ export default function Home() {
     }
     map.current?.updateBench(id, null);
     // No longer available at all: close the drawer. An admin may keep looking at a bench that is gone.
-    if (!detail) setSelected((current) => (current?.id === id ? null : current));
+    if (!detail)
+      setSelected((current) => (current?.id === id ? null : current));
   }
 
   return (
@@ -5046,11 +5779,7 @@ export default function Home() {
         )}
       </div>
 
-      <BenchDrawer
-        bench={selected}
-        onClose={() => setSelected(null)}
-        onChanged={benchChanged}
-      />
+      <BenchDrawer bench={selected} onClose={close} onChanged={benchChanged} />
     </div>
   );
 }
@@ -5058,6 +5787,93 @@ export default function Home() {
 
 Run: `npm run check:fix && npm run typecheck && npm run build`
 Expected: no errors. If the build reports a `.server` import from client code, check that every import from `~/.server/...` in `home.tsx` and `bench-drawer.tsx` is `import type`.
+
+- [ ] **Step 6: Link to a bench just marked as gone**
+
+In `app/routes/admin.tsx`:
+
+1. Replace `import { useFetcher } from "react-router";` with:
+
+```tsx
+import { useState } from "react";
+import { Link, useFetcher } from "react-router";
+```
+
+2. Replace the first lines of `MissingCard`, from `function MissingCard({ item }: { item: FlaggedBench }) {` to the end of its `send` function, with:
+
+```tsx
+function MissingCard({
+  item,
+  onMarkGone,
+}: {
+  item: FlaggedBench;
+  /** Told which bench "Mark as gone" was sent for, so the page can link to it once the card has gone. */
+  onMarkGone: (benchId: string) => void;
+}) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "markGone" | "clearMissing") => {
+    if (intent === "markGone") onMarkGone(item.benchId);
+    fetcher.submit(
+      { intent, benchId: item.benchId, revision: item.revision },
+      { method: "post" },
+    );
+  };
+```
+
+3. In `Admin`, replace
+
+```tsx
+  const total = queue.length + heldPhotos.length + flagged.length;
+```
+
+with:
+
+```tsx
+  const total = queue.length + heldPhotos.length + flagged.length;
+  const [markedGone, setMarkedGone] = useState<string | null>(null);
+  // Once "Mark as gone" has succeeded the card leaves the queue; a refused request leaves it, and no link.
+  const goneId =
+    markedGone && !flagged.some((item) => item.benchId === markedGone)
+      ? markedGone
+      : null;
+```
+
+4. In `Admin`, insert immediately before `{total === 0 && (`:
+
+```tsx
+        {goneId && (
+          <Alert variant="success">
+            <CircleCheckIcon />
+            <AlertDescription>
+              The bench is marked as gone.{" "}
+              <Link to={`/?bench=${goneId}`} className="font-medium underline">
+                Open bench
+              </Link>
+            </AlertDescription>
+          </Alert>
+        )}
+```
+
+5. In `Admin`, replace
+
+```tsx
+          <MissingCard key={item.benchId} item={item} />
+```
+
+with:
+
+```tsx
+          <MissingCard
+            key={item.benchId}
+            item={item}
+            onMarkGone={setMarkedGone}
+          />
+```
+
+Run: `npm run check:fix && npm run typecheck`
+Expected: no errors.
 
 - [ ] **Step 7: Check it in a real browser**
 
@@ -5071,16 +5887,21 @@ Follow "Local browser check", then confirm each of these:
 6. As Grace (admin), open the bench, tap Ada's visit photo, **Remove photo** > confirm: the thumbnail disappears.
 7. Open one bench, then quickly another (tap two markers in quick succession, or throttle the network in developer tools): the drawer always shows the bench last tapped, never the first one's data.
 8. As Ada, Menu > **Remove visit**: "Your visit has been removed." and the button returns to **I've been here**.
-9. Signed out: the drawer shows the bench and its visit photos but no visit, missing or report controls.
-10. The browser console shows no errors or Content Security Policy violations.
+9. Signed out: the drawer shows the bench, its visit photos and the list of visits but no visit, missing or report controls.
+10. The visit list: with Ada's visit (with a photo) and a photo-less visit from Tom, the drawer lists both, "Ada, <month>" with a thumbnail and "Tom, <month>" without one.
+11. A late area response cannot undo a change: in developer tools set Network throttling to "Slow 4G" (or slower) and keep the Network panel open. Pan the map well outside the loaded area so a `/api/benches?bbox=…` request is pending, and while it is still pending open a bench in view that Tom and Grace flagged and use Menu > **Visited again** (or, on a green bench, have the second person flag it). When the area response arrives the marker keeps the colour the action gave it. Then pan away and back within a minute (the area response may now come from the browser cache, shown as "disk cache" in the Network panel): the marker still keeps that colour.
+12. Details that cannot be loaded are not treated as a missing bench: set the Network panel to "Offline" and open a bench. The drawer stays open and says "The bench's details could not be loaded." with **Try again**, and the marker stays. Go back online and tap **Try again**: the details load. (A visit that was saved but whose bench could not be read back answers 200 with `detail: null`, covered by `test/bench-api.test.ts`; the drawer then fetches the bench as **Try again** does.)
+13. Deep link: as Grace, flag a bench twice (Tom and Grace), then on `/admin` **Mark as gone**: the card goes and "The bench is marked as gone. Open bench" appears. **Open bench** goes to `/?bench=<id>` and the drawer opens on the gone bench, with no visit, missing or report controls; the bench has no marker. Closing the drawer removes `?bench` from the address. As Ada, `/?bench=<id>` opens nothing.
+14. The browser console shows no errors or Content Security Policy violations.
 
 - [ ] **Step 8: Update the docs**
 
 In `docs/architecture.md`:
 
-1. Routes table, `/` row: replace the description with `Full-screen map of published benches (grey and faded when reported missing); drawer with the photo, visit photos, who added it and who has visited; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo`.
-2. Code layout: replace the `app/components/` line with `app/components/             bench-map, bench-drawer, confirm-dialog, pin-picker, app-header, and ui/ (coss)`.
-3. At the end of "### Browsing", add: `Opening a bench fetches its detail; a response for a bench the user has since left is ignored. After a visit, a flag or an admin action the marker is updated in place from the response (counts, missing) or removed, without reloading the area. Other people see the change on their next load; the area response is cached for a minute.`
+1. Routes table, `/` row: replace the description with `Full-screen map of published benches (grey and faded when reported missing); \`?bench=<id>\` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and the list of visits; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo`.
+2. Under "Moderation after publishing", in the bullet that begins "Visit photos have no reports", replace "Any published visit photo on a reported bench can be removed by an admin from that bench's card." with "Any published visit photo can be removed by an admin from the bench drawer or from a reported bench's card. After \"Mark as gone\" the queue links to the bench (\`/?bench=<id>\`), whose drawer admins can still open."
+3. Code layout: replace the `app/components/` line with `app/components/             bench-map, bench-drawer, confirm-dialog, pin-picker, app-header, and ui/ (coss)`.
+4. At the end of "### Browsing", add: `Opening a bench fetches its detail, trying once more on failure; only a 404 closes the drawer. A response for a bench the user has since left is not shown, but still updates its marker. After a visit, a flag or an admin action the marker is updated in place from the response (counts, missing) or removed, without reloading the area, and the change is laid over every area response for two minutes, so a slow or cached response cannot bring back the old marker. Other people see the change on their next load; the area response is cached for a minute.`
 
 In `docs/decision-log.md` add to the section 7 table:
 
@@ -5095,7 +5916,7 @@ Run every command in "Running the checks locally". Expected: all succeed.
 - [ ] **Step 10: Commit**
 
 ```bash
-git add app/lib/format.ts app/components/confirm-dialog.tsx app/components/bench-map.tsx app/components/bench-drawer.tsx app/routes/home.tsx test/format.test.ts docs/architecture.md docs/decision-log.md
+git add app/lib/format.ts app/components/bench-map.tsx app/components/bench-drawer.tsx app/routes/home.tsx app/routes/admin.tsx test/format.test.ts docs/architecture.md docs/decision-log.md
 git commit -m "feat: show visits and missing benches on the map and in the bench drawer" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -5105,24 +5926,23 @@ git commit -m "feat: show visits and missing benches on the map and in the bench
 git push -u origin visits/6-map-drawer
 ```
 
-Open a PR into `main` titled "Bench visits 6/7: map markers and bench drawer". Body: what changed, the results of the browser check (attach screenshots of the drawer with visit photos and of a faded marker), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
+Open a PR into `main` titled "Bench visits 6/7: map markers and bench drawer". Body: what changed, the results of the browser check (attach screenshots of the drawer with its visit list and photos, of a faded marker, and of a gone bench opened from `/admin`), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review.
 
 ---
 
-### Task 7: My benches tabs, review queue cards, add-page copy
+### Task 7: My benches tabs and add-page copy
 
-`/me` gets **Added** and **Visited** tabs, `/admin` gets cards for held visit photos and flagged benches (and visit photos on reported benches), and `/add` says the daily limit covers visit photos too.
+`/me` gets **Added** and **Visited** tabs, and `/add` says the daily limit covers visit photos too. (The `/admin` cards arrived in Task 4.)
 
 **Files:**
 - Create: `app/.server/my-visits.ts`
 - Modify: `app/routes/me.tsx`
-- Modify: `app/routes/admin.tsx`
 - Modify: `app/routes/add.tsx`
 - Test: `test/my-visits.test.ts` (new)
 - Docs: `docs/architecture.md`, `docs/decision-log.md`
 
 **Interfaces:**
-- Consumes: Task 1 `canViewPhoto`; Task 2 `listVisitsByUser`, `listHeldVisitPhotos`, `HeldVisitPhoto`, `listPublishedVisitPhotosOfQueuedBenches`, `QueuedBenchVisitPhoto`, `listFlaggedBenches`, `FlaggedBench`; Task 3 `removeVisit`; Task 5 admin intents; Task 6 `ConfirmDialog`, `formatMonth`.
+- Consumes: Task 1 `canViewPhoto`; Task 2 `listVisitsByUser`; Task 3 `removeVisit`; Task 4 `ConfirmDialog`; v1 `formatMonth`.
 - Produces: `listMyVisits(db: D1Database, user: User): Promise<MyVisitRow[]>` with `MyVisitRow = { benchId; note: string | null; benchStatus: BenchStatus; benchPhotoKey: string | null; month; photoKey: string | null; photoStatus: VisitPhotoStatus | null; moderationReason: string | null }`; `/me` action intent `removeVisit` (field `benchId`).
 
 - [ ] **Step 1: Write the failing test for the /me rows**
@@ -5155,7 +5975,12 @@ describe('listMyVisits', () => {
 		const ownPending = await visited(visitor, 'pending', visitor);
 
 		const rows = new Map((await listMyVisits(env.DB, visitor)).map((row) => [row.benchId, row]));
-		expect(rows.get(published.id)).toMatchObject({ benchPhotoKey: published.photoKey, note: 'A bench', benchStatus: 'published', month: '2026-12' });
+		expect(rows.get(published.id)).toMatchObject({
+			benchPhotoKey: published.photoKey,
+			note: 'A bench',
+			benchStatus: 'published',
+			month: '2026-12'
+		});
 		expect(rows.get(gone.id)).toMatchObject({ benchPhotoKey: gone.photoKey, note: 'A bench', benchStatus: 'gone' });
 		expect(rows.get(pending.id)).toMatchObject({ benchPhotoKey: null, note: null });
 		expect(rows.get(rejected.id)).toMatchObject({ benchPhotoKey: null, note: null });
@@ -5170,7 +5995,9 @@ describe('listMyVisits', () => {
 	it('lets an admin see the photo of a pending bench they visited', async () => {
 		const admin = await makeUser({ role: 'admin' });
 		const pending = await visited(admin, 'pending');
-		expect((await listMyVisits(env.DB, admin)).find((row) => row.benchId === pending.id)).toMatchObject({ benchPhotoKey: pending.photoKey });
+		expect((await listMyVisits(env.DB, admin)).find((row) => row.benchId === pending.id)).toMatchObject({
+			benchPhotoKey: pending.photoKey
+		});
 	});
 });
 ```
@@ -5661,468 +6488,30 @@ export default function Me({ loaderData }: Route.ComponentProps) {
 Run: `npm run check:fix && npm run typecheck`
 Expected: no errors.
 
-- [ ] **Step 4: Add the visit and missing cards to /admin**
-
-Edit `app/routes/admin.tsx` in three places. The `stale` helper and the `action` written in Task 5 stay exactly as they are.
-
-1. Replace everything above `/** Returned when what the admin saw has changed since the page loaded. */` (the imports, `meta` and `loader`) with:
-
-```tsx
-import {
-  CheckIcon,
-  CircleCheckIcon,
-  EllipsisIcon,
-  FlagIcon,
-  MapPinOffIcon,
-  ShieldAlertIcon,
-  Trash2Icon,
-  UserXIcon,
-  XIcon,
-} from "lucide-react";
-import { useFetcher } from "react-router";
-import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
-import {
-  approveBench,
-  approveVisitPhoto,
-  banBenchOwner,
-  banVisitor,
-  rejectBench,
-  rejectVisitPhoto,
-  removeVisitPhoto,
-} from "~/.server/lifecycle";
-import {
-  clearMissingFlags,
-  type FlaggedBench,
-  listFlaggedBenches,
-  markGone,
-} from "~/.server/missing";
-import { listQueue, type QueueItem } from "~/.server/reports";
-import {
-  type HeldVisitPhoto,
-  listHeldVisitPhotos,
-  listPublishedVisitPhotosOfQueuedBenches,
-  type QueuedBenchVisitPhoto,
-} from "~/.server/visits";
-import { AppHeader } from "~/components/app-header";
-import { ConfirmDialog } from "~/components/confirm-dialog";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Button } from "~/components/ui/button";
-import { Card, CardFooter, CardPanel } from "~/components/ui/card";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "~/components/ui/empty";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
-import { formatMonth } from "~/lib/format";
-import type { Route } from "./+types/admin";
-
-export function meta() {
-  return [{ title: "Review queue · GeoBenching" }];
-}
-
-export async function loader({ context }: Route.LoaderArgs) {
-  requireAdmin(context);
-  const db = bindings().DB;
-  const [queue, heldPhotos, flagged, queuedVisitPhotos] = await Promise.all([
-    listQueue(db),
-    listHeldVisitPhotos(db),
-    listFlaggedBenches(db),
-    listPublishedVisitPhotosOfQueuedBenches(db),
-  ]);
-  return { queue, heldPhotos, flagged, queuedVisitPhotos };
-}
-
-```
-
-2. Replace everything from `function QueueCard({ item }: { item: QueueItem }) {` to the end of the file with:
-
-```tsx
-/** The main photo with the thumbnail inset: the thumbnail is a separate upload and is published too, so it is reviewed as well. */
-function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
-  return (
-    <div className="relative">
-      <a href={`/photos/${photoKey}/main`} target="_blank" rel="noopener">
-        <img
-          src={`/photos/${photoKey}/main`}
-          alt={alt}
-          className="aspect-4/3 w-full rounded-xl object-cover"
-        />
-      </a>
-      <a
-        href={`/photos/${photoKey}/thumb`}
-        target="_blank"
-        rel="noopener"
-        className="absolute bottom-2 left-2"
-      >
-        <img
-          src={`/photos/${photoKey}/thumb`}
-          alt="Thumbnail as it will be published"
-          className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
-        />
-      </a>
-    </div>
-  );
-}
-
-const messageOf = (data: unknown) =>
-  (data as { message?: string } | undefined)?.message;
-
-/** A published visit photo on a reported bench, with "Remove photo". */
-function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
-  const fetcher = useFetcher();
-  const message = messageOf(fetcher.data);
-  return (
-    <li className="flex flex-col gap-1">
-      <a href={`/photos/${photo.photoKey}/main`} target="_blank" rel="noopener">
-        <img
-          src={`/photos/${photo.photoKey}/thumb`}
-          alt={`Visit photo by ${photo.visitorName}`}
-          className="aspect-square w-full rounded-lg bg-muted object-cover"
-        />
-      </a>
-      <p className="truncate text-muted-foreground text-xs">
-        {photo.visitorName}
-      </p>
-      <ConfirmDialog
-        trigger={
-          <Button
-            size="xs"
-            variant="destructive-outline"
-            disabled={fetcher.state !== "idle"}
-          >
-            <Trash2Icon />
-            Remove photo
-          </Button>
-        }
-        title="Remove this photo?"
-        description="The visit stays, but this photo is deleted. This cannot be undone."
-        action="Remove photo"
-        onConfirm={() =>
-          fetcher.submit(
-            { intent: "removeVisitPhoto", photoKey: photo.photoKey },
-            { method: "post" },
-          )
-        }
-      />
-      {message && (
-        <p className="text-destructive-foreground text-xs">{message}</p>
-      )}
-    </li>
-  );
-}
-
-function QueueCard({
-  item,
-  visitPhotos,
-}: {
-  item: QueueItem;
-  visitPhotos: QueuedBenchVisitPhoto[];
-}) {
-  const fetcher = useFetcher();
-  const message = messageOf(fetcher.data);
-  const busy = fetcher.state !== "idle";
-  const send = (intent: "approve" | "reject" | "ban") =>
-    fetcher.submit(
-      { intent, benchId: item.id, revision: item.revision },
-      { method: "post" },
-    );
-
-  return (
-    <Card>
-      <CardPanel className="flex flex-col gap-3">
-        <PhotoPair photoKey={item.photoKey} alt="Submitted bench" />
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="font-medium">{item.note ?? "No note"}</p>
-            <p className="text-muted-foreground text-sm">
-              Added by {item.ownerName}
-            </p>
-          </div>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button aria-label="More actions" size="icon" variant="ghost" />
-              }
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem
-                variant="destructive"
-                disabled={busy}
-                onClick={() => send("ban")}
-              >
-                <UserXIcon />
-                Ban {item.ownerName} and reject all their benches
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        </div>
-
-        {item.reportReasons.length > 0 ? (
-          <Alert variant="error">
-            <FlagIcon />
-            <AlertTitle>
-              {item.reportReasons.length === 1
-                ? "Reported once"
-                : `Reported ${item.reportReasons.length} times`}
-            </AlertTitle>
-            <AlertDescription>
-              <ul className="list-disc ps-4">
-                {item.reportReasons.map((reason, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: reasons are a static list with no ids and may repeat.
-                  <li key={index}>{reason}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
-        ) : (
-          <Alert variant="warning">
-            <ShieldAlertIcon />
-            <AlertTitle>Held by the automated check</AlertTitle>
-            <AlertDescription>
-              {item.moderationReason ?? "No reason was recorded."}
-            </AlertDescription>
-          </Alert>
-        )}
-
-        {visitPhotos.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <p className="font-medium text-sm">Visit photos</p>
-            <ul className="grid grid-cols-3 gap-2">
-              {visitPhotos.map((photo) => (
-                <VisitPhotoTile key={photo.photoKey} photo={photo} />
-              ))}
-            </ul>
-          </div>
-        )}
-      </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
-      <CardFooter className="grid grid-cols-2 gap-2">
-        <Button
-          variant="destructive-outline"
-          disabled={busy}
-          onClick={() => send("reject")}
-        >
-          <XIcon />
-          Reject
-        </Button>
-        <Button disabled={busy} onClick={() => send("approve")}>
-          <CheckIcon />
-          Approve
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
-
-function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
-  const fetcher = useFetcher();
-  const message = messageOf(fetcher.data);
-  const busy = fetcher.state !== "idle";
-  const send = (
-    intent: "approveVisitPhoto" | "rejectVisitPhoto" | "banVisitor",
-  ) => fetcher.submit({ intent, photoKey: item.photoKey }, { method: "post" });
-
-  return (
-    <Card>
-      <CardPanel className="flex flex-col gap-3">
-        <PhotoPair photoKey={item.photoKey} alt="Visit photo" />
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="font-medium">Visit photo by {item.visitorName}</p>
-            <p className="truncate text-muted-foreground text-sm">
-              At {item.benchNote ?? "a bench with no note"}
-            </p>
-          </div>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button aria-label="More actions" size="icon" variant="ghost" />
-              }
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem
-                variant="destructive"
-                disabled={busy}
-                onClick={() => send("banVisitor")}
-              >
-                <UserXIcon />
-                Ban {item.visitorName}, removing their visits and benches
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        </div>
-        <Alert variant="warning">
-          <ShieldAlertIcon />
-          <AlertTitle>Held by the automated check</AlertTitle>
-          <AlertDescription>
-            {item.moderationReason ??
-              "No decision was recorded. The check may not have finished."}
-          </AlertDescription>
-        </Alert>
-      </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
-      <CardFooter className="grid grid-cols-2 gap-2">
-        <Button
-          variant="destructive-outline"
-          disabled={busy}
-          onClick={() => send("rejectVisitPhoto")}
-        >
-          <XIcon />
-          Reject photo
-        </Button>
-        <Button disabled={busy} onClick={() => send("approveVisitPhoto")}>
-          <CheckIcon />
-          Approve photo
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
-
-function MissingCard({ item }: { item: FlaggedBench }) {
-  const fetcher = useFetcher();
-  const message = messageOf(fetcher.data);
-  const busy = fetcher.state !== "idle";
-  const send = (intent: "markGone" | "clearMissing") =>
-    fetcher.submit(
-      { intent, benchId: item.benchId, revision: item.revision },
-      { method: "post" },
-    );
-
-  return (
-    <Card>
-      <CardPanel className="flex flex-col gap-3">
-        <img
-          src={`/photos/${item.photoKey}/main`}
-          alt={item.note ?? "A bench"}
-          className="aspect-4/3 w-full rounded-xl object-cover"
-        />
-        <p className="font-medium">{item.note ?? "No note"}</p>
-        <Alert variant="warning">
-          <MapPinOffIcon />
-          <AlertTitle>
-            Reported missing by {item.reportCount} people
-          </AlertTitle>
-          <AlertDescription>
-            {item.lastVisited
-              ? `Last visited ${formatMonth(item.lastVisited)}.`
-              : "Nobody has recorded a visit."}
-          </AlertDescription>
-        </Alert>
-      </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
-      <CardFooter className="grid grid-cols-2 gap-2">
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() => send("clearMissing")}
-        >
-          Clear flag
-        </Button>
-        <Button
-          variant="destructive"
-          disabled={busy}
-          onClick={() => send("markGone")}
-        >
-          <MapPinOffIcon />
-          Mark as gone
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
-
-export default function Admin({ loaderData }: Route.ComponentProps) {
-  const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
-  const total = queue.length + heldPhotos.length + flagged.length;
-
-  return (
-    <div className="min-h-dvh">
-      <AppHeader title="Review queue" />
-      <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
-        <p className="text-muted-foreground text-sm">
-          {total === 1 ? "1 item is" : `${total} items are`} waiting for a
-          decision.
-        </p>
-
-        {total === 0 && (
-          <Empty className="py-16">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <CircleCheckIcon />
-              </EmptyMedia>
-              <EmptyTitle>All clear</EmptyTitle>
-              <EmptyDescription>
-                Nothing is waiting for review.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-
-        {queue.map((item) => (
-          <QueueCard
-            key={item.id}
-            item={item}
-            visitPhotos={queuedVisitPhotos.filter(
-              (photo) => photo.benchId === item.id,
-            )}
-          />
-        ))}
-        {heldPhotos.map((item) => (
-          <HeldVisitPhotoCard key={item.photoKey} item={item} />
-        ))}
-        {flagged.map((item) => (
-          <MissingCard key={item.benchId} item={item} />
-        ))}
-      </main>
-    </div>
-  );
-}
-```
-
-3. Nothing else changes: the `action` from Task 5 already handles every intent these cards send.
-
-Run: `npm run check:fix && npm run typecheck`
-Expected: no errors.
-
-- [ ] **Step 5: Update the daily-limit copy on /add**
+- [ ] **Step 4: Update the daily-limit copy on /add**
 
 In `app/routes/add.tsx`:
 
 1. In `OUTCOMES.limit`, replace `description: "You can add 20 benches a day.",` with `description: "You can add 20 photos a day, counting bench photos and visit photos.",`
 2. In `submit()`, replace the template string `` `You can add 20 benches a day. You can upload again after ${when}.` `` with `` `You can add 20 photos a day, counting bench photos and visit photos. You can upload again after ${when}.` ``
 
-- [ ] **Step 6: Check the pages in a real browser**
+- [ ] **Step 5: Check the pages in a real browser**
 
 Follow "Local browser check", then confirm:
 
 1. As Ada with at least one visit: `/me` shows **Added** and **Visited** tabs with counts; the Visited row shows the bench thumbnail, "Visited <month>" and a photo badge when the visit has a photo. **Remove visit** > confirm removes the row.
 2. As Grace (admin), mark a bench Ada visited as gone (two flags from Tom and Grace, then **Mark as gone** on `/admin`): Ada's Visited row shows "No longer there" and still lets her remove the visit; Ada's Added tab (if she added it) shows the "No longer there" badge.
-3. As Grace, report a bench with a published visit photo (an admin report takes it down at once): its `/admin` card lists the visit photo with **Remove photo**, which works.
-4. Hold one of Ada's visit photos by hand (the fake moderator publishes everything): `npx wrangler d1 execute geobenching --local --command "UPDATE visits SET photo_status = 'pending', moderation_reason = 'Held for review.' WHERE user_id = 'local-ada' AND photo_key IS NOT NULL;"`. Then `/admin` shows a held visit photo card; **Approve photo**, **Reject photo** and the menu's **Ban** each work, and acting from a second, stale tab shows "This has changed since the page loaded. Reload and review it again."
-5. A flagged-bench card shows the count and last visit; **Clear flag** removes the card; after re-flagging from a stale tab the old tab's **Mark as gone** is refused.
-6. A visited bench whose owner Ada is banned: Tom's Visited row shows the placeholder and "No longer on the map", and the page source contains no photo key for that bench.
-7. `/add`'s daily-limit message mentions visit photos. No console errors or Content Security Policy violations on `/me`, `/admin` or `/add`.
+3. As Grace, report a bench with a published visit photo (an admin report takes it down at once): its `/admin` card lists the visit photo, now shown, with **Remove photo**, which works.
+4. Upload a visit photo as Ada, then hold it by hand (the fake moderator publishes everything): `npx wrangler d1 execute geobenching --local --command "UPDATE visits SET photo_status = 'pending', moderation_reason = 'Held for review.' WHERE user_id = 'local-ada' AND photo_key IS NOT NULL;"`. Ada's Visited row shows "Photo waiting for review" and "Held for review.", and Grace's held visit photo card on `/admin` now shows the photo.
+5. A visited bench whose owner Ada is banned: Tom's Visited row shows the placeholder and "No longer on the map", and the page source contains no photo key for that bench.
+6. `/add`'s daily-limit message mentions visit photos. No console errors or Content Security Policy violations on `/me`, `/admin` or `/add`.
 
-- [ ] **Step 7: Update the docs**
+- [ ] **Step 6: Update the docs**
 
 In `docs/architecture.md`:
 
 1. Server modules table: add after the `visit-upload.ts` row: ``| `my-visits.ts` | The /me Visited rows: never sends the photo key or note of a bench the user may not view |``
-2. Routes table: replace the `/me` description with `Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account`, and the `/admin` description with `Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban`.
+2. Routes table: replace the `/me` description with `Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account`.
 3. Testing: replace `` `npm test` runs 142 tests in the Workers runtime`` with `` `npm test` runs the whole suite in the Workers runtime``.
 4. Known limits: add the bullet `- Visits are on the honour system: nothing checks that the visitor was there, and anyone signed in can flag a bench missing or clear the flags by visiting.`
 
@@ -6132,24 +6521,24 @@ In `docs/decision-log.md` add to the section 7 table:
 | 79 | `/me` sends the note and photo key of a visited bench only when the user may view that bench; otherwise the row says "No longer on the map" | A visit outlives the bench's publication, and a taken-down bench's note or photo must not leak through someone's visit list | None |
 ```
 
-- [ ] **Step 8: Run all the checks**
+- [ ] **Step 7: Run all the checks**
 
 Run every command in "Running the checks locally". Expected: all succeed.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add app/.server/my-visits.ts app/routes/me.tsx app/routes/admin.tsx app/routes/add.tsx test/my-visits.test.ts docs/architecture.md docs/decision-log.md
-git commit -m "feat: add visit tabs to my benches, visit and missing cards to the review queue" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git add app/.server/my-visits.ts app/routes/me.tsx app/routes/add.tsx test/my-visits.test.ts docs/architecture.md docs/decision-log.md
+git commit -m "feat: add visit tabs to my benches and count visit photos in the daily limit copy" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 10: Open the pull request**
+- [ ] **Step 9: Open the pull request**
 
 ```bash
-git push -u origin visits/7-pages
+git push -u origin visits/7-me-add
 ```
 
-Open a PR into `main` titled "Bench visits 7/7: my benches tabs, review queue cards, add-page copy". Body: what changed, the browser check results with screenshots of `/me` (both tabs) and `/admin` (each new card), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review. After it merges the feature is complete.
+Open a PR into `main` titled "Bench visits 7/7: my benches tabs and add-page copy". Body: what changed, the browser check results with screenshots of `/me` (both tabs), and `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Wait for the checks and the council review. After it merges the feature is complete.
 
 ---
 
@@ -6157,20 +6546,21 @@ Open a PR into `main` titled "Bench visits 7/7: my benches tabs, review queue ca
 
 | Spec section | Task |
 |---|---|
-| Decisions table (visibility, one visit, optional photo, honour system, missing threshold, data model, abuse, cache) | 1 (schema, cache), 2 (rules in SQL), 3 (photo), 5 (abuse) |
+| Decisions table (visibility, one visit, optional photo, honour system, missing threshold, data model, abuse, cache) | 1 (schema, cache), 2 (rules in SQL), 3 (photo), 4 (abuse) |
 | Changes to v1 behaviour 1 (cache) and 2 (`gone`) | 1 |
-| Changes to v1 behaviour 3 to 5 (bench delete, account delete, ban) | 5 |
+| Changes to v1 behaviour 3 to 5 (bench delete, account delete, ban) | 4 |
 | Data model, `CHECK`, indexes, R2 layout | 1 |
 | Derived values | 2 |
 | Rules: who, visit submission, revisits, remove, missing flag, stale updates | 2, 3 |
-| Rules: admin missing and visit photos, banning a visitor, privacy | 2, 5, 7 |
-| Endpoints, guards, 405s, `app/routes.ts` | 4 |
-| Bench detail response | 2 (projection), 4 (endpoint) |
-| Photo access table | 1 (bench, `gone`), 4 (visit photos) |
+| Rules: admin missing and visit photos, banning a visitor, privacy | 2, 4, 7 |
+| Endpoints, guards, 405s, `app/routes.ts` | 5 |
+| Bench detail response | 2 (projection), 5 (endpoint) |
+| Photo access table | 1 (bench, `gone`), 5 (visit photos) |
 | Visit photo flow and its error table | 3 |
-| UI: map and drawer | 6 |
-| UI: `/me`, `/add`, `/admin` | 7 |
-| Units table (including moving the moderation helper to `moderation/check.ts`) | 1 to 4 |
-| Error handling table | 3 (service), 4 (HTTP statuses), 5 (409s) |
-| Testing list | Each task's tests; browser items in 6 and 7 |
+| UI: map and drawer (including the drawer for a gone bench, for admins) | 6 |
+| UI: `/admin` | 4 (cards), 6 ("Open bench" after "Mark as gone") |
+| UI: `/me`, `/add` | 7 |
+| Units table (including moving the moderation helper to `moderation/check.ts`) | 1 to 5 |
+| Error handling table | 3 (service), 4 (409s), 5 (HTTP statuses) |
+| Testing list | Each task's tests; browser items in 4, 6 and 7 |
 | Docs | Every task |
