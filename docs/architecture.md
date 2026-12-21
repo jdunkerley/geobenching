@@ -249,10 +249,10 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A report from an admin returns it to `pending` at once. This is the admin take-down route.
 - In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
 - Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
-- Rejection only works on a bench that is still `pending`. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or delete its photos; it asks the admin to reload.
+- Rejection, like approval, only works on a bench that is still `pending` and unchanged since the admin's page loaded. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or reject a bench that has since been approved and reported again, or delete its photos; it asks the admin to reload.
 - Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo on a reported bench can be removed by an admin from that bench's card. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
 - A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
-- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench.
+- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench. The keys of the user's bench and visit photos are read in the ban's own batch, so the objects are deleted even if the database fails afterwards.
 
 ## Security and privacy
 
