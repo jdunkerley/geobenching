@@ -15,7 +15,8 @@
     "check": "biome check",
     "check:fix": "biome check --write",
     "secrets": "gitleaks git --redact --verbose",
-    "db:local": "wrangler d1 migrations apply geobenching --local"
+    "db:local": "wrangler d1 migrations apply geobenching --local",
+    "check:migrations": "node scripts/check-migrations.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

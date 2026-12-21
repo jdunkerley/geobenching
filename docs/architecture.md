@@ -232,3 +232,24 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
 - Notes and display names are not moderated automatically.
 - Local `npm run dev` needs `npx wrangler login`, because the Workers AI binding only exists remotely.
+
+## Protecting data
+
+- `main` is protected: changes arrive through pull requests (admins included), the branch must be up to date, and four checks must pass: Biome and types (including a build), Tests, Migration safety and Secret scan.
+- **Tests** run the whole suite in the Workers runtime on every push, including the deletion, cascade and failure-injection tests.
+- **Migration safety** (`scripts/check-migrations.mjs`, `npm run check:migrations`). On a branch it compares with `main`; on a push to `main` it compares with the commit before the push.
+  - Migrations already on `main` may not change. New ones are named `NNNN_name.sql` and sort after them, so the order matches Wrangler's.
+  - Each file ends its last statement with `;` (Wrangler appends its own `INSERT`) and does not open or close transactions (D1 runs each file as one).
+  - Anything that drops, deletes, updates, replaces or renames needs a `-- data-safety: <reason>` comment. `PRAGMA foreign_keys = OFF` is refused: inside D1's transaction it does nothing.
+  - The upgrade is replayed in SQLite with foreign keys on, each file in one transaction exactly as Wrangler sends it. After each migration its seed file `test/fixtures/seed/<migration>.sql` is loaded. Every table, column and seeded row from `main`'s schema must survive the new migrations, and every table must end with seed rows.
+  - **Never rebuild a table that others reference with `ON DELETE CASCADE`** (create new, copy, drop, rename). On D1, `DROP TABLE` deletes the child rows even with `defer_foreign_keys`. Add columns instead. The replay catches this.
+  - A migration that adds a table or column adds its seed file, named after the migration, in the same pull request. Seed files may only contain `INSERT INTO` statements.
+  - Seeds of migrations already on `main` are read from `main` for the survival check, so an edit to one only takes effect once merged. A second replay loads every seed exactly as the branch has it, so a broken seed fails its own pull request rather than every later one.
+  - Intended removals: `-- data-safety-allow: <table>` or `<table>.<column>` exempts exactly those from the survival check; everything else is still checked.
+- **Restore point.** When migrations are pending, the deploy job records a D1 Time Travel bookmark and writes the restore command into the job summary before migrating; if it cannot, nothing is migrated. Deploys with nothing to migrate skip this. Time Travel keeps 7 days of history on the free plan, 30 on paid.
+- **Undoing a bad migration.** Work in this order, so no deploy can re-run the bad migration while you restore.
+  1. Pause deploys: set the repository variable `DEPLOY_PAUSED` to `true` (Settings > Secrets and variables > Actions > Variables). Then cancel every unfinished CI run on `main`, including runs still in their checks, and wait until none is queued or in progress.
+  2. Prepare the recovery pull request. Replace the bad migration's whole body with `SELECT 1;` and the comment `-- data-safety: neutralised after restore <bookmark>`; this is the only edit to an existing migration the check accepts, and the check then replays the no-op as production will. In the same pull request, delete that migration's seed file, moving any rows that fit the earlier schema into an earlier seed, and revert code that depends on the schema being undone. Get it green.
+  3. Restore: run the command from the bad deploy's job summary. This returns the whole database to that moment: every write since then is lost, not only the migration's. The live Worker must work with the restored schema; if it does not, deploy the recovery pull request's code by hand first.
+  4. Unset `DEPLOY_PAUSED`, then merge the recovery pull request; its push deploys, applying the no-op. If you merged while still paused, open the CI run for that push and choose "Re-run all jobs"; the deploy job only runs for pushes, so starting the workflow by hand does not deploy. Write the corrected migration as a new file afterwards.
+- **A migration that fails on D1.** D1 rolls the file back, so there is nothing to restore, but every later deploy would retry it before deploying code. Neutralise it as in step 2 (the bookmark can be the failed run's id) and merge; no pause or restore is needed. If several migrations were pending, the files before the failing one may already have been applied: check the deploy log and `npx wrangler d1 migrations list geobenching --remote`, and treat any of those that did harm as a bad migration above.

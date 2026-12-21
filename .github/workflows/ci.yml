@@ -20,6 +20,38 @@ jobs:
       - run: npm ci
       - run: npx biome ci
       - run: npm run typecheck
+      - run: npm run build
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Runs in the Workers runtime against local D1 and R2, including the deletion, cascade and
+      # failure-injection tests that guard against losing benches, photos or accounts.
+      - run: npm test
+
+  migrations:
+    name: Migration safety
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Uses the built-in node:sqlite; this job installs no dependencies.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # See scripts/check-migrations.mjs. On a branch the base is main; on a push to main it is the commit
+      # main was at before the push, so the migrations being deployed are the ones checked.
+      - run: node scripts/check-migrations.mjs "$BASE"
+        env:
+          BASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
 
   secrets:
     name: Secret scan
@@ -34,8 +66,10 @@ jobs:
 
   deploy:
     name: Migrate and deploy
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, secrets]
+    # Set the repository variable DEPLOY_PAUSED to true to stop deploys, for example while restoring the
+    # database (see "Protecting data" in docs/architecture.md). Runs already started must be cancelled by hand.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_PAUSED != 'true'
+    needs: [check, test, migrations, secrets]
     runs-on: ubuntu-latest
     # One deploy at a time, and every waiting run keeps its place. With the default queue a newer run
     # replaces the one already waiting, so an older commit could displace the newest and then skip itself.
@@ -69,10 +103,57 @@ jobs:
             echo "current=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Skipping deploy: main has moved on to $tip."
           fi
-      # The Cloudflare credentials are given to these two steps only, never to dependency install scripts.
-      # Migrations run first, so they must stay compatible with the version already live.
-      - name: Apply database migrations
+      # The Cloudflare credentials are given to the wrangler steps only, never to dependency install scripts.
+      # When migrations are pending, record a D1 Time Travel restore point first so a bad migration can be
+      # undone with one command. No restore point, no migration. A deploy with nothing to migrate needs neither.
+      - name: Record a database restore point
+        id: restore
         if: steps.tip.outputs.current == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # stdout is parsed; stderr is kept apart so warnings can neither break the parse nor fake a match.
+          if ! pending=$(npx wrangler d1 migrations list geobenching --remote 2>list.err); then
+            echo "::error::Could not list pending migrations. $(cat list.err)"
+            exit 1
+          fi
+          # Wrangler 4 prints exactly one of these two lines. Anything else is unknown output: stop.
+          if grep -qx "✅ No migrations to apply!" <<<"$pending"; then
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+            echo "No migrations pending, so no restore point is needed."
+            exit 0
+          fi
+          if ! grep -qx "Migrations to be applied:" <<<"$pending"; then
+            echo "::error::Unrecognised output from wrangler d1 migrations list, so nothing was migrated: $pending"
+            exit 1
+          fi
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+          if ! info=$(npx wrangler d1 time-travel info geobenching --json 2>info.err); then
+            echo "::error::Could not read a Time Travel bookmark, so migrations were not applied. $(cat info.err)"
+            exit 1
+          fi
+          bookmark=$(node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); if (typeof j.bookmark !== "string" || !j.bookmark.trim()) process.exit(1); console.log(j.bookmark)' <<<"$info") || {
+            echo "::error::Could not read a Time Travel bookmark, so migrations were not applied. Output: $info"
+            exit 1
+          }
+          echo "Restore point before migrating: $bookmark"
+          {
+            echo "### Database restore point"
+            echo
+            echo "Recorded before applying migrations for $GITHUB_SHA."
+            echo "Restoring returns the whole database to this moment: every write since then is lost, not only the migration's."
+            echo "Afterwards the migration counts as unapplied and would run again; see \"Protecting data\" in docs/architecture.md."
+            echo
+            echo '```'
+            echo "npx wrangler d1 time-travel restore geobenching --bookmark=$bookmark"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Migrations run before the new code goes live, so they must stay compatible with the version already live.
+      - name: Apply database migrations
+        if: steps.tip.outputs.current == 'true' && steps.restore.outputs.pending == 'true'
         run: npx wrangler d1 migrations apply geobenching --remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
