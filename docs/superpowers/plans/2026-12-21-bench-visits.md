@@ -2692,6 +2692,9 @@ describe('deletions and bans with visits', () => {
 		// The guest's visit stays, but the bench is now rejected, so the photo is only for the guest and admins.
 		expect(await visitRow(own.id, guest.id)).not.toBeNull();
 		expect(await storedObjects(guestKey)).toBe(2);
+		// Until Task 5 teaches access.ts about visit photos, every visit photo is a 404; this assertion starts
+		// testing the access rule (published visit photo on a rejected bench: visitor and admins only) in Task 5,
+		// whose own access tests cover it directly.
 		const res = await servePhoto(env.DB, env.PHOTOS, null, guestKey, 'main');
 		expect(res.status).toBe(404);
 	});
@@ -2809,6 +2812,34 @@ describe('admin visit photo actions', () => {
 		expect(await banVisitor(env.DB, env.PHOTOS, removedKey)).toBe('stale');
 		expect(await isBanned(removed)).toBe(false);
 	});
+
+	it('bans nobody when the photo is approved between finding the visitor and banning', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const key = await visitWithPhoto(bench.id, visitor, HELD);
+		// The approval lands after banVisitor has looked the visitor up, just before its ban batch runs.
+		let raced = false;
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						if (!raced) {
+							raced = true;
+							expect(await approveVisitPhoto(env.DB, key)).toBe(true);
+						}
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		expect(await banVisitor(db, env.PHOTOS, key)).toBe('stale');
+		const row = await env.DB.prepare('SELECT banned FROM users WHERE id = ?').bind(visitor.id).first<{ banned: number }>();
+		expect(row!.banned).toBe(0);
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ photo_key: key, photo_status: 'published' });
+		expect(await storedObjects(key)).toBe(2);
+	});
 });
 ```
 
@@ -2848,32 +2879,55 @@ export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: str
 }
 ```
 
-3. Replace `banSubject` with:
+3. Replace `banSubject` with the version below. It takes an optional `heldPhotoKey`: when given, every write in the batch is conditional on that photo still being pending, uploaded by this account, which is not an admin. The batch is one transaction, so an approval, replacement or removal that lands after `banVisitor` looked the visitor up makes the whole ban a no-op instead of banning from a stale card.
 
 ```ts
-async function banSubject(db: D1Database, bucket: R2Bucket, sub: string): Promise<void> {
+/**
+ * Suspends a Google account (see banBenchOwner and banVisitor). With `heldPhotoKey`, every statement also requires
+ * that photo to still be pending and uploaded by this non-admin account, checked inside the same transaction;
+ * returns false, having changed nothing, when it no longer is.
+ */
+async function banSubject(db: D1Database, bucket: R2Bucket, sub: string, heldPhotoKey?: string): Promise<boolean> {
 	const subjectKey = await subjectKeyFor(sub);
-	const owner = '(SELECT id FROM users WHERE google_sub = ?)';
-	const results = await db.batch<{ photo_key: string }>([
-		db.prepare('INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) VALUES (?, ?)').bind(subjectKey, Date.now()),
-		db.prepare('UPDATE users SET banned = 1 WHERE google_sub = ?').bind(sub),
-		db.prepare(`DELETE FROM sessions WHERE user_id IN ${owner}`).bind(sub),
-		db.prepare(`UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id IN ${owner}`).bind(sub),
+	const owner = '(SELECT id FROM users WHERE google_sub = ?1)';
+	// ?1 is always the Google account; the guard's photo key takes the next free parameter of each statement.
+	const guard = (n: number) =>
+		heldPhotoKey === undefined
+			? ''
+			: ` AND EXISTS (SELECT 1 FROM visits gv JOIN users gu ON gu.id = gv.user_id
+			     WHERE gv.photo_key = ?${n} AND gv.photo_status = 'pending' AND gu.google_sub = ?1 AND gu.role <> 'admin')`;
+	const extra = heldPhotoKey === undefined ? [] : [heldPhotoKey];
+	const statements = [
+		db.prepare(`SELECT 1 AS ok WHERE ?1 IS NOT NULL${guard(2)}`).bind(sub, ...extra),
+		db
+			.prepare(`INSERT OR IGNORE INTO banned_subjects (subject_key, created_at) SELECT ?2, ?3 WHERE 1${guard(4)}`)
+			.bind(sub, subjectKey, Date.now(), ...extra),
+		db.prepare(`UPDATE users SET banned = 1 WHERE google_sub = ?1${guard(2)}`).bind(sub, ...extra),
+		db.prepare(`DELETE FROM sessions WHERE user_id IN ${owner}${guard(2)}`).bind(sub, ...extra),
+		db
+			.prepare(`UPDATE benches SET status = 'rejected', moderation_reason = 'Account suspended.' WHERE user_id IN ${owner}${guard(2)}`)
+			.bind(sub, ...extra),
 		// The user's own visits and flags go. Other people's visits to the user's benches stay; those benches are
 		// now rejected, so their visit photos are hidden by the access rules.
-		db.prepare(`SELECT photo_key FROM visits WHERE user_id IN ${owner} AND photo_key IS NOT NULL`).bind(sub),
-		db.prepare(`DELETE FROM visits WHERE user_id IN ${owner}`).bind(sub),
-		db.prepare(`DELETE FROM missing_reports WHERE user_id IN ${owner}`).bind(sub)
-	]);
-	const visitPhotos = results[4].results;
+		db.prepare(`SELECT photo_key FROM visits WHERE user_id IN ${owner} AND photo_key IS NOT NULL${guard(2)}`).bind(sub, ...extra),
+		db.prepare(`DELETE FROM missing_reports WHERE user_id IN ${owner}${guard(2)}`).bind(sub, ...extra),
+		// Last: the guard looks at the held visit itself, which this statement removes.
+		db.prepare(`DELETE FROM visits WHERE user_id IN ${owner}${guard(2)}`).bind(sub, ...extra)
+	];
+	const results = await db.batch<{ ok?: number; photo_key?: string }>(statements);
+	if (results[0].results.length === 0) return false;
+	const visitPhotos = results[5].results as { photo_key: string }[];
 	// Read after the batch: a suspended account cannot add benches, so this list is complete.
 	const { results: benchPhotos } = await db
 		.prepare(`SELECT photo_key FROM benches WHERE user_id IN ${owner}`)
 		.bind(sub)
 		.all<{ photo_key: string }>();
 	for (const { photo_key } of [...benchPhotos, ...visitPhotos]) await tryDeletePhotos(bucket, photo_key);
+	return true;
 }
 ```
+
+`banUser` and `banBenchOwner` keep calling `banSubject(db, bucket, sub)` without a photo key; with no guard every statement runs, as in v1, and the returned `true` is ignored.
 
 4. After `banBenchOwner`, add:
 
@@ -2883,8 +2937,9 @@ export type VisitorBanResult = 'banned' | 'is_admin' | 'stale';
 
 /**
  * Bans the visitor who uploaded a held visit photo. The subject is found only through that upload while it is
- * still pending, joined to its user in one query, so a card for a photo that has since been approved, replaced or
- * removed bans nobody. The ban itself is the same subject-based ban as for bench owners.
+ * still pending, joined to its user in one query, and the ban batch re-checks the same condition in its own
+ * transaction, so a card for a photo that has since been approved, replaced or removed bans nobody, even if
+ * that happens while this request runs. The ban itself is the same subject-based ban as for bench owners.
  */
 export async function banVisitor(db: D1Database, bucket: R2Bucket, photoKey: string): Promise<VisitorBanResult> {
 	const visitor = await db
@@ -2895,8 +2950,7 @@ export async function banVisitor(db: D1Database, bucket: R2Bucket, photoKey: str
 		.first<{ role: string; google_sub: string }>();
 	if (!visitor) return 'stale';
 	if (visitor.role === 'admin') return 'is_admin';
-	await banSubject(db, bucket, visitor.google_sub);
-	return 'banned';
+	return (await banSubject(db, bucket, visitor.google_sub, photoKey)) ? 'banned' : 'stale';
 }
 
 /** Publishes a visit photo still pending. False if it has changed since the admin's page loaded. */
@@ -3152,8 +3206,9 @@ export async function action({ request, context }: Route.ActionArgs) {
     }
     case "markGone":
       if (!benchId || !revision) break;
+      // goneBenchId confirms which bench this request actually marked gone (Task 6 links to it).
       return (await markGone(env.DB, benchId, revision))
-        ? { ok: true }
+        ? { ok: true, goneBenchId: benchId }
         : stale();
     case "clearMissing":
       if (!benchId || !revision) break;
@@ -3391,7 +3446,7 @@ function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
                 onClick={() => send("banVisitor")}
               >
                 <UserXIcon />
-                Ban {item.visitorName}, removing their visits and benches
+                Ban {item.visitorName}, remove their visits and reject their benches
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -3541,7 +3596,7 @@ npx wrangler d1 execute geobenching --local --command "INSERT INTO visits (bench
 ```
 
 2. As Grace (admin), `/admin` shows a held visit photo card ("Visit photo by Tom", "Held for review.") and a flagged-bench card ("Reported missing by 2 people", "Last visited December 2025."). The held photo itself does not load: `/photos` serves visit photos from Task 5, and this key has no stored objects.
-3. Open `/admin` in a second tab. In the first, **Approve photo**: the card goes. In the second tab, the menu's **Ban Tom, removing their visits and benches**: the card shows "This has changed since the page loaded. Reload and review it again." and Tom is not banned (`npx wrangler d1 execute geobenching --local --command "SELECT banned FROM users WHERE id = 'local-tom'"` gives 0).
+3. Open `/admin` in a second tab. In the first, **Approve photo**: the card goes. In the second tab, the menu's **Ban Tom, remove their visits and reject their benches**: the card shows "This has changed since the page loaded. Reload and review it again." and Tom is not banned (`npx wrangler d1 execute geobenching --local --command "SELECT banned FROM users WHERE id = 'local-tom'"` gives 0).
 4. On the flagged-bench card, **Clear flag** removes it. Insert the two `missing_reports` rows again with new ids, reload, and **Mark as gone**: the card goes and the bench leaves the map.
 5. No console errors or Content Security Policy violations on `/admin`.
 
@@ -5143,9 +5198,12 @@ export function BenchDrawer({
     if (!res) return { ok: false, message: TRY_AGAIN };
     const body = (await res.json().catch(() => ({}))) as VisitResponse;
     if (res.status === 404) {
-      // The bench is no longer on the map: the drawer closes and the marker goes.
-      show(id, null);
-      return { ok: true, message: "" };
+      // A 404 here can also mean the caller is no longer allowed to visit (for example suspended mid-request),
+      // so ask for the bench itself: load() removes the marker and closes the drawer only on a confirmed 404.
+      const confirmed = await load(id);
+      return confirmed === "not_found"
+        ? { ok: true, message: "" }
+        : { ok: false, message: body.message ?? TRY_AGAIN };
     }
     if (res.status === 429) {
       return {
@@ -5170,19 +5228,22 @@ export function BenchDrawer({
     setNotice(result.message || null);
   }
 
+  // In both handlers the map is updated from a successful response even if the user has opened another bench
+  // meanwhile (load() and changed() always tell the map); only the drawer's own busy state and notices are
+  // limited to the bench still open.
   async function removeVisit(id: string) {
     setBusy(true);
     const res = await fetch(`/api/benches/${id}/visit`, {
       method: "DELETE",
     }).catch(() => null);
+    if (res?.ok) await load(id);
     if (openId.current !== id) return;
     setBusy(false);
-    if (!res?.ok) {
-      setNotice("The visit could not be removed. Please try again.");
-      return;
-    }
-    setNotice("Your visit has been removed.");
-    await reload(id);
+    setNotice(
+      res?.ok
+        ? "Your visit has been removed."
+        : "The visit could not be removed. Please try again.",
+    );
   }
 
   async function flagMissing(id: string) {
@@ -5190,15 +5251,17 @@ export function BenchDrawer({
     const res = await fetch(`/api/benches/${id}/missing`, {
       method: "POST",
     }).catch(() => null);
+    if (res?.ok) {
+      const body = (await res.json().catch(() => ({}))) as VisitResponse;
+      await changed(id, body.detail);
+    } else if (res?.status === 404) {
+      // As for visits: only a confirmed 404 from the bench itself removes the marker.
+      await load(id);
+    }
     if (openId.current !== id) return;
     setBusy(false);
-    if (res?.status === 404) return show(id, null);
-    if (!res?.ok) {
+    if (!res?.ok)
       setNotice("The bench could not be flagged. Please try again.");
-      return;
-    }
-    const body = (await res.json().catch(() => ({}))) as VisitResponse;
-    await changed(id, body.detail);
   }
 
   async function sendReport(id: string) {
@@ -5802,15 +5865,18 @@ import { Link, useFetcher } from "react-router";
 2. Replace the first lines of `MissingCard`, from `function MissingCard({ item }: { item: FlaggedBench }) {` to the end of its `send` function, with:
 
 ```tsx
+/** Each flagged bench's fetcher has a stable key, so the page can read its response after the card has gone. */
+const missingFetcherKey = (benchId: string) => `missing-${benchId}`;
+
 function MissingCard({
   item,
   onMarkGone,
 }: {
   item: FlaggedBench;
-  /** Told which bench "Mark as gone" was sent for, so the page can link to it once the card has gone. */
+  /** Told which bench "Mark as gone" was sent for; the page then watches that fetcher's response. */
   onMarkGone: (benchId: string) => void;
 }) {
-  const fetcher = useFetcher();
+  const fetcher = useFetcher({ key: missingFetcherKey(item.benchId) });
   const message = messageOf(fetcher.data);
   const busy = fetcher.state !== "idle";
   const send = (intent: "markGone" | "clearMissing") => {
@@ -5833,11 +5899,12 @@ with:
 ```tsx
   const total = queue.length + heldPhotos.length + flagged.length;
   const [markedGone, setMarkedGone] = useState<string | null>(null);
-  // Once "Mark as gone" has succeeded the card leaves the queue; a refused request leaves it, and no link.
-  const goneId =
-    markedGone && !flagged.some((item) => item.benchId === markedGone)
-      ? markedGone
-      : null;
+  // A successful "Mark as gone" removes the card on revalidation. Using the same fetcher key here keeps that
+  // fetcher, and its response, after the card unmounts. Only the action's confirmed goneBenchId shows the link:
+  // a refused request (409), or the card leaving the queue for another reason, never does.
+  const goneFetcher = useFetcher({ key: missingFetcherKey(markedGone ?? "none") });
+  const confirmed = (goneFetcher.data as { goneBenchId?: string } | undefined)?.goneBenchId;
+  const goneId = markedGone && confirmed === markedGone ? markedGone : null;
 ```
 
 4. In `Admin`, insert immediately before `{total === 0 && (`:
@@ -5891,8 +5958,9 @@ Follow "Local browser check", then confirm each of these:
 10. The visit list: with Ada's visit (with a photo) and a photo-less visit from Tom, the drawer lists both, "Ada, <month>" with a thumbnail and "Tom, <month>" without one.
 11. A late area response cannot undo a change: in developer tools set Network throttling to "Slow 4G" (or slower) and keep the Network panel open. Pan the map well outside the loaded area so a `/api/benches?bbox=…` request is pending, and while it is still pending open a bench in view that Tom and Grace flagged and use Menu > **Visited again** (or, on a green bench, have the second person flag it). When the area response arrives the marker keeps the colour the action gave it. Then pan away and back within a minute (the area response may now come from the browser cache, shown as "disk cache" in the Network panel): the marker still keeps that colour.
 12. Details that cannot be loaded are not treated as a missing bench: set the Network panel to "Offline" and open a bench. The drawer stays open and says "The bench's details could not be loaded." with **Try again**, and the marker stays. Go back online and tap **Try again**: the details load. (A visit that was saved but whose bench could not be read back answers 200 with `detail: null`, covered by `test/bench-api.test.ts`; the drawer then fetches the bench as **Try again** does.)
-13. Deep link: as Grace, flag a bench twice (Tom and Grace), then on `/admin` **Mark as gone**: the card goes and "The bench is marked as gone. Open bench" appears. **Open bench** goes to `/?bench=<id>` and the drawer opens on the gone bench, with no visit, missing or report controls; the bench has no marker. Closing the drawer removes `?bench` from the address. As Ada, `/?bench=<id>` opens nothing.
-14. The browser console shows no errors or Content Security Policy violations.
+13. Deep link: as Grace, flag a bench twice (Tom and Grace), then on `/admin` **Mark as gone**: the card goes and "The bench is marked as gone. Open bench" appears. **Open bench** goes to `/?bench=<id>` and the drawer opens on the gone bench, with no visit, missing or report controls; the bench has no marker. Closing the drawer removes `?bench` from the address. As Ada, `/?bench=<id>` opens nothing. Then, for a refused request: flag another bench twice, open `/admin` in two tabs, **Clear flag** in one and **Mark as gone** in the other: the second shows "This has changed since the page loaded. Reload and review it again." and no "Open bench" link appears.
+14. Changes still reach the map after switching benches: with network throttling on, use **Remove visit** (or **Bench missing?** as the second person) and tap another marker before the response arrives. The first bench's marker still updates (count, or grey and faded).
+15. The browser console shows no errors or Content Security Policy violations.
 
 - [ ] **Step 8: Update the docs**
 
