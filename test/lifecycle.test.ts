@@ -4,6 +4,7 @@ import { createSession, validateSession } from '../app/.server/auth/session';
 import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench, listByUser } from '../app/.server/benches';
 import { approveBench, banBenchOwner, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
+import { flagMissing, markGone, missingRevision } from '../app/.server/missing';
 import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { queueRevision, reportBench } from '../app/.server/reports';
@@ -83,6 +84,17 @@ describe('lifecycle', () => {
 		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).toBeNull();
 	});
 
+	it('a stale reject leaves a bench another admin has marked gone, and its photos, alone', async () => {
+		const bench = await upload(await makeUser());
+		await flagMissing(env.DB, bench.id, (await makeUser()).id);
+		await flagMissing(env.DB, bench.id, (await makeUser()).id);
+		expect(await markGone(env.DB, bench.id, await missingRevision(env.DB, bench.id))).toBe(true);
+		expect(await rejectBench(env.DB, env.PHOTOS, bench.id)).toBe(false);
+		expect((await getBench(env.DB, bench.id))!.status).toBe('gone');
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'main')).not.toBeNull();
+		expect(await getPhoto(env.PHOTOS, bench.photoKey, 'thumb')).not.toBeNull();
+	});
+
 	it('bans a user: benches rejected, photos gone, sessions ended', async () => {
 		const owner = await makeUser();
 		const bench = await upload(owner);
@@ -133,8 +145,9 @@ describe('lifecycle', () => {
 
 	it('only approves benches that are pending', async () => {
 		const owner = await makeUser();
-		const rejected = await upload(owner);
-		await rejectBench(env.DB, env.PHOTOS, rejected.id);
+		// Held by the check, so it is pending and the queue's Reject applies.
+		const rejected = await upload(owner, { ...CLEAN, isBench: false });
+		expect(await rejectBench(env.DB, env.PHOTOS, rejected.id)).toBe(true);
 		await approveBench(env.DB, rejected.id, await queueRevision(env.DB, rejected.id));
 		expect((await getBench(env.DB, rejected.id))!.status).toBe('rejected');
 
