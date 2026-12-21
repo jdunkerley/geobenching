@@ -102,6 +102,13 @@ export function BenchDrawer({
    * only reaches the drawer while that opening lasts, even if the same bench has since been closed and reopened.
    */
   const opening = useRef(0);
+  /** The bench the current opening is on, or null while the drawer is closed. */
+  const openBench = useRef<string | null>(null);
+  /**
+   * Counts changes made in an earlier opening that were shown in a later one (see show()). A load that started
+   * before such a change may have read the bench as it was, so its result is dropped.
+   */
+  const lateChanges = useRef(0);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const removal = useFetcher<{ ok?: boolean; message?: string }>();
@@ -142,14 +149,26 @@ export function BenchDrawer({
 
   /**
    * Takes fresh data for a bench. The map always hears about it, so its marker stays right even if the user has
-   * since opened another bench or reopened this one; the drawer only shows it during the opening that asked.
+   * since opened another bench. The drawer shows it during the opening that asked, and also when a request from an
+   * earlier opening finishes while the same bench is open again, so the reopened drawer does not keep offering a
+   * change the server has already made. Only the data carries over: that request's notices stay with its opening.
+   *
+   * `since` is lateChanges when a load started; a load overtaken by such a change is dropped, drawer and map alike.
    */
   const show = useCallback(
-    (id: string, token: number, next: BenchDetail | null) => {
-      if (opening.current === token) setDetail(next);
+    (id: string, token: number, next: BenchDetail | null, since?: number) => {
+      if (opening.current === token) {
+        if (since !== undefined && since !== lateChanges.current) return;
+        setDetail(next);
+      } else if (openBench.current === id) {
+        lateChanges.current += 1;
+        setDetail(next);
+        setLoadFailed(false);
+        settleFocus();
+      }
       onChangedRef.current(id, next);
     },
-    [],
+    [settleFocus],
   );
 
   /**
@@ -162,20 +181,21 @@ export function BenchDrawer({
       token: number,
       signal?: AbortSignal,
     ): Promise<LoadResult> => {
+      const since = lateChanges.current;
       for (let attempt = 0; attempt < 2; attempt++) {
         const res = await fetch(`/api/benches/${encodeURIComponent(id)}`, {
           signal,
         }).catch(() => null);
         if (signal?.aborted) return "failed";
         if (res?.status === 404) {
-          show(id, token, null);
+          show(id, token, null, since);
           return "not_found";
         }
         const next = res?.ok
           ? ((await res.json().catch(() => null)) as BenchDetail | null)
           : null;
         if (next) {
-          show(id, token, next);
+          show(id, token, next, since);
           return "loaded";
         }
       }
@@ -196,9 +216,9 @@ export function BenchDrawer({
   );
 
   // Each opening gets its token as soon as it is on screen, before any earlier request can finish into it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new opening starts whenever the bench changes.
   useLayoutEffect(() => {
     opening.current += 1;
+    openBench.current = benchId;
   }, [benchId]);
 
   useEffect(() => {
@@ -293,8 +313,8 @@ export function BenchDrawer({
   }
 
   // In these handlers the map is updated from a successful response even if the user has opened another bench
-  // meanwhile (load() and changed() always tell the map); only the drawer's notices are limited to the opening
-  // that made the request.
+  // meanwhile (load() and changed() always tell the map), and so is the drawer if the same bench is open again
+  // (see show()); only the drawer's notices are limited to the opening that made the request.
   async function removeVisit(id: string) {
     const token = opening.current;
     const message = await track(id, async () => {
