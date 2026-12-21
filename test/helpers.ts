@@ -65,3 +65,16 @@ export async function makeBench(status: BenchStatus = 'published', owner?: User)
 	if (status !== 'pending') await setBenchStatus(env.DB, id, status, null);
 	return { id, photoKey, owner: user };
 }
+
+export type VisitRow = { visited_at: number; photo_key: string | null; photo_status: string | null; moderation_reason: string | null };
+
+/** The raw visit row for one user and bench, or null. */
+export async function visitRow(benchId: string, userId: string): Promise<VisitRow | null> {
+	return env.DB.prepare('SELECT visited_at, photo_key, photo_status, moderation_reason FROM visits WHERE bench_id = ? AND user_id = ?')
+		.bind(benchId, userId)
+		.first<VisitRow>();
+}
+
+export async function missingCount(benchId: string): Promise<number> {
+	return (await env.DB.prepare('SELECT COUNT(*) AS n FROM missing_reports WHERE bench_id = ?').bind(benchId).first<{ n: number }>())!.n;
+}

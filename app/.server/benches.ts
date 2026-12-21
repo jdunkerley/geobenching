@@ -1,4 +1,6 @@
-import type { Bench, BenchStatus } from './types';
+import { MISSING_THRESHOLD } from './missing';
+import type { Bench, BenchStatus, User, VisitPhotoStatus } from './types';
+import { monthOf, VISIT_LIST_LIMIT } from './visits';
 
 export interface NewBench {
 	id: string;
@@ -17,7 +19,15 @@ export interface Box {
 	n: number;
 }
 
-export interface PublicBench {
+/** What visits and flags add to a bench on the map. */
+export interface BenchCounts {
+	visitCount: number;
+	/** `YYYY-MM` of the latest visit, or null. */
+	lastVisited: string | null;
+	missing: boolean;
+}
+
+export interface PublicBench extends BenchCounts {
 	id: string;
 	lat: number;
 	lng: number;
@@ -26,6 +36,48 @@ export interface PublicBench {
 	displayName: string;
 	added: string;
 }
+
+export interface PublicVisit {
+	displayName: string;
+	month: string;
+	/** Only when the visit photo is published. */
+	photoKey: string | null;
+}
+
+/** The caller's own visit: their own photo, whatever its state, and their own moderation reason. */
+export interface MyVisit {
+	month: string;
+	photoKey: string | null;
+	photoStatus: VisitPhotoStatus | null;
+	moderationReason: string | null;
+}
+
+export interface BenchDetail extends BenchCounts {
+	id: string;
+	status: 'published' | 'gone';
+	note: string | null;
+	displayName: string;
+	added: string;
+	photoKey: string;
+	missingCount: number;
+	visits: PublicVisit[];
+	/** Only for a signed-in caller. */
+	myVisit?: MyVisit | null;
+	/** Only for a signed-in caller. */
+	iFlaggedMissing?: boolean;
+}
+
+/** Visit and missing counts for a `benches` row aliased as `b`. At this scale they are counted on read. */
+const COUNTS = `(SELECT COUNT(*) FROM visits v WHERE v.bench_id = b.id) AS visit_count,
+	(SELECT MAX(v.visited_at) FROM visits v WHERE v.bench_id = b.id) AS last_visited_at,
+	(SELECT COUNT(*) FROM missing_reports m WHERE m.bench_id = b.id) AS missing_count`;
+type CountRow = { visit_count: number; last_visited_at: number | null; missing_count: number };
+
+const toCounts = (r: CountRow): BenchCounts => ({
+	visitCount: r.visit_count,
+	lastVisited: r.last_visited_at === null ? null : monthOf(r.last_visited_at),
+	missing: r.missing_count >= MISSING_THRESHOLD
+});
 
 type Row = {
 	id: string;
@@ -99,13 +151,15 @@ export async function listPublishedInBox(db: D1Database, box: Box, limit = 2000)
 	const lngClause = box.w <= box.e ? 'b.lng BETWEEN ?3 AND ?4' : '(b.lng >= ?3 OR b.lng <= ?4)';
 	const { results } = await db
 		.prepare(
-			`SELECT b.id, b.lat, b.lng, b.note, b.photo_key, b.created_at, u.display_name
+			`SELECT b.id, b.lat, b.lng, b.note, b.photo_key, b.created_at, u.display_name, ${COUNTS}
 			 FROM benches b JOIN users u ON u.id = b.user_id
 			 WHERE b.status = 'published' AND b.lat BETWEEN ?1 AND ?2 AND ${lngClause}
 			 LIMIT ?5`
 		)
 		.bind(box.s, box.n, box.w, box.e, limit)
-		.all<{ id: string; lat: number; lng: number; note: string | null; photo_key: string; created_at: number; display_name: string }>();
+		.all<
+			CountRow & { id: string; lat: number; lng: number; note: string | null; photo_key: string; created_at: number; display_name: string }
+		>();
 	return results.map((r) => ({
 		id: r.id,
 		lat: r.lat,
@@ -113,7 +167,8 @@ export async function listPublishedInBox(db: D1Database, box: Box, limit = 2000)
 		note: r.note,
 		photoKey: r.photo_key,
 		displayName: r.display_name,
-		added: new Date(r.created_at).toISOString().slice(0, 7)
+		added: monthOf(r.created_at),
+		...toCounts(r)
 	}));
 }
 
@@ -124,4 +179,68 @@ export async function listByUser(db: D1Database, userId: string): Promise<Bench[
 
 export async function deleteBenchRow(db: D1Database, id: string): Promise<void> {
 	await db.prepare('DELETE FROM benches WHERE id = ?').bind(id).run();
+}
+
+/**
+ * The drawer's view of one bench, read in one transaction. Public callers get published benches and the 20 most
+ * recent visits; admins also get gone benches and every visit. Never includes user ids or exact times.
+ */
+export async function getBenchDetail(
+	db: D1Database,
+	benchId: string,
+	viewer: Pick<User, 'id' | 'role'> | null
+): Promise<BenchDetail | null> {
+	const isAdmin = viewer?.role === 'admin';
+	const viewerId = viewer?.id ?? '';
+	type BenchRow = CountRow & {
+		id: string;
+		status: 'published' | 'gone';
+		note: string | null;
+		photo_key: string;
+		created_at: number;
+		display_name: string;
+	};
+	type VisitRow = { display_name: string; visited_at: number; photo_key: string | null };
+	type MineRow = { visited_at: number; photo_key: string | null; photo_status: VisitPhotoStatus | null; moderation_reason: string | null };
+	const [bench, visits, mine, flag] = (await db.batch([
+		db
+			.prepare(
+				`SELECT b.id, b.status, b.note, b.photo_key, b.created_at, u.display_name, ${COUNTS}
+				 FROM benches b JOIN users u ON u.id = b.user_id
+				 WHERE b.id = ?1 AND (b.status = 'published' OR (?2 = 1 AND b.status = 'gone'))`
+			)
+			.bind(benchId, isAdmin ? 1 : 0),
+		db
+			.prepare(
+				`SELECT u.display_name, v.visited_at, CASE WHEN v.photo_status = 'published' THEN v.photo_key END AS photo_key
+				 FROM visits v JOIN users u ON u.id = v.user_id
+				 WHERE v.bench_id = ?1 ORDER BY v.visited_at DESC, v.user_id LIMIT ?2`
+			)
+			.bind(benchId, isAdmin ? -1 : VISIT_LIST_LIMIT),
+		db
+			.prepare('SELECT visited_at, photo_key, photo_status, moderation_reason FROM visits WHERE bench_id = ? AND user_id = ?')
+			.bind(benchId, viewerId),
+		db.prepare('SELECT 1 AS hit FROM missing_reports WHERE bench_id = ? AND user_id = ?').bind(benchId, viewerId)
+	])) as [D1Result<BenchRow>, D1Result<VisitRow>, D1Result<MineRow>, D1Result<{ hit: number }>];
+	const row = bench.results[0];
+	if (!row) return null;
+	const detail: BenchDetail = {
+		id: row.id,
+		status: row.status,
+		note: row.note,
+		displayName: row.display_name,
+		added: monthOf(row.created_at),
+		photoKey: row.photo_key,
+		missingCount: row.missing_count,
+		...toCounts(row),
+		visits: visits.results.map((v) => ({ displayName: v.display_name, month: monthOf(v.visited_at), photoKey: v.photo_key }))
+	};
+	if (viewer) {
+		const own = mine.results[0];
+		detail.myVisit = own
+			? { month: monthOf(own.visited_at), photoKey: own.photo_key, photoStatus: own.photo_status, moderationReason: own.moderation_reason }
+			: null;
+		detail.iFlaggedMissing = flag.results.length > 0;
+	}
+	return detail;
 }
