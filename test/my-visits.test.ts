@@ -30,14 +30,29 @@ describe('listMyVisits', () => {
 			month: '2026-12'
 		});
 		expect(rows.get(gone.id)).toMatchObject({ benchPhotoKey: gone.photoKey, note: 'A bench', benchStatus: 'gone' });
-		expect(rows.get(pending.id)).toMatchObject({ benchPhotoKey: null, note: null });
-		expect(rows.get(rejected.id)).toMatchObject({ benchPhotoKey: null, note: null });
-		expect(rows.get(ownPending.id)).toMatchObject({ benchPhotoKey: ownPending.photoKey });
+		expect(rows.get(pending.id)).toMatchObject({ benchPhotoKey: null, note: null, benchStatus: null });
+		expect(rows.get(rejected.id)).toMatchObject({ benchPhotoKey: null, note: null, benchStatus: null });
+		expect(rows.get(ownPending.id)).toMatchObject({ benchPhotoKey: ownPending.photoKey, benchStatus: 'pending' });
 
 		const json = JSON.stringify([...rows.values()]);
 		expect(json).not.toContain(pending.photoKey);
 		expect(json).not.toContain(rejected.photoKey);
 		expect(json).not.toContain(pending.owner.id);
+		expect(json).not.toContain('rejected');
+	});
+
+	it('sends the status and reason of a held visit photo but never its key', async () => {
+		const visitor = await makeUser();
+		const bench = await visited(visitor, 'published');
+		const photoKey = crypto.randomUUID();
+		await env.DB.prepare('UPDATE visits SET photo_key = ?, photo_status = ?, moderation_reason = ? WHERE bench_id = ? AND user_id = ?')
+			.bind(photoKey, 'pending', 'Held for review: a person may be visible.', bench.id, visitor.id)
+			.run();
+
+		const [row] = await listMyVisits(env.DB, visitor);
+		expect(row).toMatchObject({ benchId: bench.id, photoStatus: 'pending', moderationReason: 'Held for review: a person may be visible.' });
+		expect(row).not.toHaveProperty('photoKey');
+		expect(JSON.stringify(row)).not.toContain(photoKey);
 	});
 
 	it('lets an admin see the photo of a pending bench they visited', async () => {

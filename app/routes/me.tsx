@@ -333,8 +333,8 @@ export default function Me({ loaderData }: Route.ComponentProps) {
         </Card>
 
         <Tabs defaultValue="added">
-          <div className="flex items-center justify-between gap-2">
-            <TabsList>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <TabsList aria-label="Bench history">
               <TabsTab value="added">
                 Added{" "}
                 <span className="text-muted-foreground">{benches.length}</span>
@@ -349,7 +349,10 @@ export default function Me({ loaderData }: Route.ComponentProps) {
               Add a bench
             </Button>
           </div>
-          <TabsPanel value="added">
+          <TabsPanel
+            value="added"
+            className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
             {benches.length === 0 ? (
               <Empty className="py-12">
                 <EmptyHeader>
@@ -375,7 +378,10 @@ export default function Me({ loaderData }: Route.ComponentProps) {
               </ul>
             )}
           </TabsPanel>
-          <TabsPanel value="visited">
+          <TabsPanel
+            value="visited"
+            className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
             {visits.length === 0 ? (
               <Empty className="py-12">
                 <EmptyHeader>
