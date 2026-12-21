@@ -13,5 +13,5 @@ export function loader({ request, params, context }: Route.LoaderArgs) {
 }
 
 export function action() {
-  return methodNotAllowed(["GET"]);
+  return methodNotAllowed(["GET", "HEAD"]);
 }

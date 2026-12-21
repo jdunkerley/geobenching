@@ -97,9 +97,10 @@ export async function action({ request, context }: Route.ActionArgs) {
       return { ok: true };
     }
     case "reject":
-      if (!benchId) break;
-      // False means the bench has left the queue since this page loaded (approved, rejected or marked gone).
-      return (await rejectBench(env.DB, env.PHOTOS, benchId))
+      if (!benchId || !revision) break;
+      // False means the bench changed after this page was loaded: it left the queue (approved, rejected or marked
+      // gone), or left and came back with new reports.
+      return (await rejectBench(env.DB, env.PHOTOS, benchId, revision))
         ? { ok: true }
         : stale();
     case "ban":
@@ -180,13 +181,36 @@ function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
 const messageOf = (data: unknown) =>
   (data as { message?: string } | undefined)?.message;
 
+/**
+ * Where an action's error appears. It is rendered before any message arrives (an output element is a polite live
+ * region), so screen readers announce a message such as "Reload and review it again" when it appears.
+ */
+function ActionMessage({
+  message,
+  className,
+}: {
+  message: string | undefined;
+  className: string;
+}) {
+  return (
+    <output className={`block text-destructive-foreground ${className}`}>
+      {message}
+    </output>
+  );
+}
+
 /** A published visit photo on a reported bench, with "Remove photo". */
 function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
   const fetcher = useFetcher();
   const message = messageOf(fetcher.data);
   return (
     <li className="flex flex-col gap-1">
-      <a href={`/photos/${photo.photoKey}/main`} target="_blank" rel="noopener">
+      <a
+        href={`/photos/${photo.photoKey}/main`}
+        target="_blank"
+        rel="noopener"
+        aria-label={`Full-size picture taken by ${photo.visitorName}, opens in a new tab`}
+      >
         <img
           src={`/photos/${photo.photoKey}/thumb`}
           alt={`Taken by ${photo.visitorName}`}
@@ -217,9 +241,7 @@ function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
           )
         }
       />
-      {message && (
-        <p className="text-destructive-foreground text-xs">{message}</p>
-      )}
+      <ActionMessage message={message} className="text-xs" />
     </li>
   );
 }
@@ -310,9 +332,7 @@ function QueueCard({
           </div>
         )}
       </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
+      <ActionMessage message={message} className="text-sm" />
       <CardFooter className="grid grid-cols-2 gap-2">
         <Button
           variant="destructive-outline"
@@ -383,9 +403,7 @@ function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
           </AlertDescription>
         </Alert>
       </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
+      <ActionMessage message={message} className="text-sm" />
       <CardFooter className="grid grid-cols-2 gap-2">
         <Button
           variant="destructive-outline"
@@ -431,7 +449,7 @@ function MissingCard({
       <CardPanel className="flex flex-col gap-3">
         <img
           src={`/photos/${item.photoKey}/main`}
-          alt={item.note ?? "A bench"}
+          alt="Bench reported missing"
           className="aspect-4/3 w-full rounded-xl object-cover"
         />
         <p className="font-medium">{item.note ?? "No note"}</p>
@@ -445,9 +463,7 @@ function MissingCard({
           </AlertDescription>
         </Alert>
       </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
+      <ActionMessage message={message} className="text-sm" />
       <CardFooter className="grid grid-cols-2 gap-2">
         <Button
           variant="outline"

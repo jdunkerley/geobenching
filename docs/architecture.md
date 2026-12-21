@@ -255,10 +255,10 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A report from an admin returns it to `pending` at once. This is the admin take-down route.
 - In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
 - Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
-- Rejection only works on a bench that is still `pending`. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or delete its photos; it asks the admin to reload.
+- Rejection, like approval, only works on a bench that is still `pending` and unchanged since the admin's page loaded. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or reject a bench that has since been approved and reported again, or delete its photos; it asks the admin to reload.
 - Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo can be removed by an admin from the bench drawer or from a reported bench's card. After "Mark as gone" the queue links to the bench (`/?bench=<id>`), whose drawer admins can still open. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
 - A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
-- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench.
+- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench. The keys of the user's bench and visit photos are read in the ban's own batch, so the objects are deleted even if the database fails afterwards.
 
 ## Security and privacy
 
@@ -276,7 +276,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 ## Testing
 
-- `npm test` runs 142 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- `npm test` runs 263 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
 - Page route modules have no automated tests of their own; they only parse input and call the tested server modules. The bench API resource routes hand the request to `bench-api.ts`, whose tests send real requests, including cross-site, signed-out, suspended and unsupported-method ones.
 

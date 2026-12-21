@@ -3,7 +3,6 @@ import { crossSiteDenial, deny, methodNotAllowed, readFormCapped, signedIn } fro
 import { removeVisit } from './lifecycle';
 import { flagMissing } from './missing';
 import type { User } from './types';
-import { LIMITS } from './upload';
 import { submitVisit, type VisitDeps, type VisitPhoto } from './visit-upload';
 
 const NO_STORE = { 'cache-control': 'private, no-store' };
@@ -23,7 +22,7 @@ async function detailAfterWrite(db: D1Database, benchId: string, user: User): Pr
 
 /** GET /api/benches/:id: the drawer's data. Never cached: it depends on the caller. */
 export async function handleBenchDetail(request: Request, benchId: string, viewer: User | null, db: D1Database): Promise<Response> {
-	if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed(['GET']);
+	if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed(['GET', 'HEAD']);
 	const detail = await getBenchDetail(db, benchId, viewer);
 	if (!detail) return Response.json({ message: 'Bench not found.' }, { status: 404, headers: NO_STORE });
 	return Response.json(detail, { headers: NO_STORE });
@@ -43,6 +42,10 @@ export async function handleVisit(request: Request, benchId: string, user: User 
 		return new Response(null, { status: 204 });
 	}
 
+	// Only a multipart body is read; anything else is refused before a byte of it is.
+	if (!/^multipart\/form-data\s*;/i.test(request.headers.get('content-type') ?? '')) {
+		return deny(415, 'Send the visit as multipart/form-data.');
+	}
 	const form = await readFormCapped(request);
 	if (form instanceof Response) return form;
 	const main = form.get('main');
@@ -51,8 +54,6 @@ export async function handleVisit(request: Request, benchId: string, user: User 
 	let photo: VisitPhoto | null = null;
 	if (main !== null) {
 		if (!(main instanceof File) || !(thumb instanceof File)) return deny(400, 'Photo missing.');
-		if (main.size > LIMITS.mainBytes) return deny(400, 'Photo is too large.');
-		if (thumb.size > LIMITS.thumbBytes) return deny(400, 'Thumbnail is too large.');
 		photo = { main: new Uint8Array(await main.arrayBuffer()), thumb: new Uint8Array(await thumb.arrayBuffer()) };
 	}
 
