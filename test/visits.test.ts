@@ -12,7 +12,8 @@ import {
 	markVisitPhotoPublished,
 	markVisitPhotoRejected,
 	recordVisit,
-	recordVisitWithPhoto
+	recordVisitWithPhoto,
+	type VisitWrite
 } from '../app/.server/visits';
 import { makeBench, makeUser, missingCount, visitRow } from './helpers';
 
@@ -235,5 +236,81 @@ describe('visit repository', () => {
 		const listed = await listPublishedVisitPhotosOfQueuedBenches(env.DB);
 		expect(listed).toContainEqual({ benchId: queued.id, photoKey: queuedKey, visitorName: 'Vera' });
 		expect(listed.map((item) => item.photoKey)).not.toContain(liveKey);
+	});
+
+	it('displaces nothing when a photo visit is refused, and keeps the photo it had', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const key = crypto.randomUUID();
+		await recordVisitWithPhoto(env.DB, bench.id, visitor.id, key, NOV);
+		await setBenchStatus(env.DB, bench.id, 'gone', null);
+		expect(await recordVisitWithPhoto(env.DB, bench.id, visitor.id, crypto.randomUUID(), DEC)).toEqual({
+			committed: false,
+			previousPhotoKey: null
+		});
+		expect(await visitRow(bench.id, visitor.id)).toMatchObject({ visited_at: NOV, photo_key: key });
+	});
+
+	it('names exactly the key each of two overlapping replacements displaced', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const [original, first, second] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+		await recordVisitWithPhoto(env.DB, bench.id, visitor.id, original, NOV);
+		let firstWrite: VisitWrite | null = null;
+		// The first replacement commits after the second has started but before its batch runs.
+		const db = new Proxy(env.DB, {
+			get(target, prop) {
+				if (prop === 'batch') {
+					return async (statements: D1PreparedStatement[]) => {
+						firstWrite = await recordVisitWithPhoto(env.DB, bench.id, visitor.id, first, NOV + 1);
+						return target.batch(statements);
+					};
+				}
+				const value = Reflect.get(target, prop);
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		const secondWrite = await recordVisitWithPhoto(db, bench.id, visitor.id, second, DEC);
+		expect(firstWrite).toEqual({ committed: true, previousPhotoKey: original });
+		expect(secondWrite).toEqual({ committed: true, previousPhotoKey: first });
+		expect((await visitRow(bench.id, visitor.id))!.photo_key).toBe(second);
+	});
+
+	it('never applies an automated verdict to a photo that is already published', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const key = crypto.randomUUID();
+		await recordVisitWithPhoto(env.DB, bench.id, visitor.id, key, NOV);
+		await markVisitPhotoPublished(env.DB, key);
+		expect(await applyVisitVerdict(env.DB, key, 'pending', 'Held.')).toBe(false);
+		expect(await visitRow(bench.id, visitor.id)).toEqual({
+			visited_at: NOV,
+			photo_key: key,
+			photo_status: 'published',
+			moderation_reason: null
+		});
+	});
+
+	it('refuses an admin removal of a photo that is still pending', async () => {
+		const bench = await makeBench();
+		const visitor = await makeUser();
+		const key = crypto.randomUUID();
+		await recordVisitWithPhoto(env.DB, bench.id, visitor.id, key, NOV);
+		expect(await markVisitPhotoRejected(env.DB, key, 'Removed by a moderator.', 'published')).toBe(false);
+		expect(await visitRow(bench.id, visitor.id)).toEqual({
+			visited_at: NOV,
+			photo_key: key,
+			photo_status: 'pending',
+			moderation_reason: null
+		});
+	});
+
+	it('leaves pending visit photos out of the queued-bench list', async () => {
+		const queued = await makeBench();
+		const visitor = await makeUser();
+		const key = crypto.randomUUID();
+		await recordVisitWithPhoto(env.DB, queued.id, visitor.id, key, NOV);
+		await setBenchStatus(env.DB, queued.id, 'pending', 'Reported by users.');
+		expect((await listPublishedVisitPhotosOfQueuedBenches(env.DB)).map((item) => item.photoKey)).not.toContain(key);
 	});
 });
