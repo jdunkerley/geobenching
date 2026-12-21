@@ -20,55 +20,49 @@ export function meta() {
   ];
 }
 
-/** What the map would know about a bench, from its detail. */
-function summaryOf(detail: BenchDetail): BenchSummary {
-  return {
-    id: detail.id,
-    note: detail.note,
-    displayName: detail.displayName,
-    added: detail.added,
-    photoKey: detail.photoKey,
-    visitCount: detail.visitCount,
-    lastVisited: detail.lastVisited,
-    missing: detail.missing,
-  };
-}
+/** The bench open in the drawer, with what the map knew about it (null when it was opened from a link). */
+type Selection = { id: string; summary: BenchSummary | null };
 
 export default function Home() {
   const signedIn = useUser() !== null;
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCentre = parseCentre(searchParams.get("at"));
   const linkedBench = searchParams.get("bench");
-  const [selected, setSelected] = useState<BenchSummary | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(null);
   const map = useRef<BenchMapHandle>(null);
 
-  // `/?bench=<id>` opens that bench's drawer, for example from the review queue after "Mark as gone". The detail
-  // API answers 404 for a bench the viewer may not see, and then nothing opens.
+  // `/?bench=<id>` opens that bench's drawer, for example from the review queue after "Mark as gone". The drawer
+  // loads it like any other bench: "Try again" if it cannot be loaded, and closed again if the detail API answers
+  // 404 (a bench the viewer may not see).
   useEffect(() => {
     if (!linkedBench) return;
-    const controller = new AbortController();
-    fetch(`/api/benches/${encodeURIComponent(linkedBench)}`, {
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? (res.json() as Promise<BenchDetail>) : null))
-      .then((detail) => {
-        if (detail) setSelected(summaryOf(detail));
-      })
-      .catch(() => {});
-    return () => controller.abort();
+    setSelected((current) =>
+      current?.id === linkedBench
+        ? current
+        : { id: linkedBench, summary: null },
+    );
   }, [linkedBench]);
+
+  function dropLink() {
+    if (!linkedBench) return;
+    setSearchParams(
+      (params) => {
+        params.delete("bench");
+        return params;
+      },
+      { replace: true },
+    );
+  }
 
   function close() {
     setSelected(null);
-    if (linkedBench) {
-      setSearchParams(
-        (params) => {
-          params.delete("bench");
-          return params;
-        },
-        { replace: true },
-      );
-    }
+    dropLink();
+  }
+
+  /** A marker picked on the map replaces whatever the link opened. */
+  function select(bench: BenchSummary) {
+    setSelected({ id: bench.id, summary: bench });
+    dropLink();
   }
 
   /** Keeps the marker in step with what the drawer learnt: new counts, or gone from the map. */
@@ -82,45 +76,53 @@ export default function Home() {
       return;
     }
     map.current?.updateBench(id, null);
-    // No longer available at all: close the drawer. An admin may keep looking at a bench that is gone.
-    if (!detail)
-      setSelected((current) => (current?.id === id ? null : current));
+    // No longer available at all: close the drawer (and forget the link to it). An admin may keep looking at a
+    // bench that is gone.
+    if (!detail && selected?.id === id) close();
   }
 
   return (
     <div className="relative h-dvh w-full overflow-hidden">
-      <AppHeader floating />
+      {/* Nothing behind the open drawer can take focus, even between frames of its focus trap. */}
+      <div className="contents" inert={selected !== null}>
+        <AppHeader floating />
 
-      <BenchMap
-        ref={map}
-        selectedId={selected?.id ?? null}
-        onSelect={setSelected}
-        initialCentre={initialCentre}
-      />
+        <BenchMap
+          ref={map}
+          selectedId={selected?.id ?? null}
+          onSelect={select}
+          initialCentre={initialCentre}
+        />
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {signedIn ? (
-          <Button
-            size="xl"
-            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
-            render={<Link to="/add" />}
-          >
-            <CameraIcon />
-            Add a bench
-          </Button>
-        ) : (
-          <Button
-            size="xl"
-            className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
-            render={<a href="/auth/google" />}
-          >
-            <CameraIcon />
-            Sign in to add a bench
-          </Button>
-        )}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {signedIn ? (
+            <Button
+              size="xl"
+              className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+              render={<Link to="/add" />}
+            >
+              <CameraIcon />
+              Add a bench
+            </Button>
+          ) : (
+            <Button
+              size="xl"
+              className="pointer-events-auto h-13 rounded-full px-6 shadow-lg"
+              render={<a href="/auth/google" />}
+            >
+              <CameraIcon />
+              Sign in to add a bench
+            </Button>
+          )}
+        </div>
       </div>
 
-      <BenchDrawer bench={selected} onClose={close} onChanged={benchChanged} />
+      <BenchDrawer
+        benchId={selected?.id ?? null}
+        summary={selected?.summary ?? null}
+        onClose={close}
+        onChanged={benchChanged}
+      />
     </div>
   );
 }
