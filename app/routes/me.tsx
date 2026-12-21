@@ -351,7 +351,7 @@ export default function Me({ loaderData }: Route.ComponentProps) {
           </div>
           <TabsPanel
             value="added"
-            className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+            className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-transparent focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
           >
             {benches.length === 0 ? (
               <Empty className="py-12">
@@ -380,7 +380,7 @@ export default function Me({ loaderData }: Route.ComponentProps) {
           </TabsPanel>
           <TabsPanel
             value="visited"
-            className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+            className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-transparent focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
           >
             {visits.length === 0 ? (
               <Empty className="py-12">
