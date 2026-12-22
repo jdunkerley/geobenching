@@ -434,14 +434,6 @@ export function BenchDrawer({
       ? shown
       : null;
   const mine = current?.myVisit ?? null;
-  // Every visit returned, with or without a photo. Visits have no id, so a key is built from what is shown.
-  const seen = new Map<string, number>();
-  const visits = (current?.visits ?? []).map((visit) => {
-    const base = `${visit.displayName}|${visit.month}|${visit.photoKey ?? ""}`;
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    return { key: `${base}|${n}`, visit };
-  });
 
   return (
     <Drawer open={benchId !== null} onOpenChange={(open) => !open && onClose()}>
@@ -549,28 +541,6 @@ export function BenchDrawer({
                   </Button>
                 )}
               </div>
-              {visits.length > 0 && (
-                <div>
-                  <ul className="flex flex-col gap-2" aria-label="Visits">
-                    {visits.map(({ key, visit }) => (
-                      <li key={key} className="flex items-center gap-2 text-sm">
-                        {visit.photoKey ? (
-                          <img
-                            src={`/photos/${visit.photoKey}/thumb`}
-                            alt=""
-                            className="size-8 shrink-0 rounded-md bg-muted object-cover"
-                          />
-                        ) : (
-                          <span className="size-8 shrink-0" />
-                        )}
-                        <span className="min-w-0 truncate">
-                          {visit.displayName}, {formatMonth(visit.month)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
               <div className={notice ? undefined : "sr-only"}>
                 <p className="text-muted-foreground text-sm" role="status">
                   {notice ?? ""}
@@ -650,7 +620,12 @@ export function BenchDrawer({
                       <ConfirmDialog
                         tone="default"
                         trigger={
-                          <Button variant="ghost" size="sm" disabled={busy}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-sm"
+                            disabled={busy}
+                          >
                             <MapPinOffIcon />
                             Bench missing?
                           </Button>
@@ -665,6 +640,7 @@ export function BenchDrawer({
                       <Button
                         variant="ghost"
                         size="sm"
+                        className="text-sm"
                         onClick={() => setReport("open")}
                       >
                         <FlagIcon />
