@@ -73,13 +73,16 @@ const PHONE = /(?:\([ \t]*)?(?:\+[ \t()]*|\b(?=0))\d(?:[ \t().-]{0,2}\d){9,}/;
 const DAY = '(?:0?[1-9]|[12]\\d|3[01])';
 const MONTH = '(?:0?[1-9]|1[0-2])';
 const YEAR = '(?:1[5-9]|20)\\d\\d';
-/** Only real days, months and years count, and never straight after a +, so "+44-20-7946-0018" stays a phone number. */
+/**
+ * Only real days, months and years count, and never straight after a + or another digit group ("+44-20-7946-0018",
+ * "+44-1932-04-06-78"), so no part of a phone number is taken for a date.
+ */
 const NOT_PHONES = new RegExp(
 	[
-		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\1${YEAR}\\b`,
-		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\2\\d{2}\\s*[-–]?\\s*${DAY}\\2${MONTH}\\2\\d{2}\\b`,
+		`(?<![+\\d][.-]?)\\b${DAY}([./-])${MONTH}\\1${YEAR}\\b`,
+		`(?<![+\\d][.-]?)\\b${DAY}([./-])${MONTH}\\2\\d{2}\\s*[-–]?\\s*${DAY}\\2${MONTH}\\2\\d{2}\\b`,
 		// ISO dates, as some plaques and most phones write them.
-		`(?<![+\\d])\\b${YEAR}-${MONTH}-${DAY}\\b`,
+		`(?<![+\\d][.-]?)\\b${YEAR}-${MONTH}-${DAY}\\b`,
 		// A year range never sits inside a longer run of digits, so "020-2012-2019" stays a phone number.
 		`(?<![+\\d][.-]?)\\b${YEAR}\\s?[-–]\\s?${YEAR}\\b(?![.-]?\\d)`,
 		// A grid reference's easting and northing have the same number of digits; a phone number's groups usually do not.

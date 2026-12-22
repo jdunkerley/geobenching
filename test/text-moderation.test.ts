@@ -41,6 +41,8 @@ describe('breaksTextRules', () => {
 			'OS grid ref TQ 03821 80264',
 			'OS grid SU  01234 56789',
 			'Jean Smith\n1932-06-04\n2019-07-08',
+			'In memory of Jean 1932-04-06 2019-07-08',
+			'In memory of Jean 1932-04-06 - 2019-07-08',
 			'Jean\n04 06 1932\n08 07 2019',
 			'In memory of Tom (07.11.34-02.03.20)',
 			'Overlooks the harbour.Net drying racks are still there',
@@ -105,6 +107,8 @@ describe('breaksTextRules', () => {
 			'Dave UK 0800 123 4567',
 			'Tel: UK 07700 900 123',
 			'020-2012-2019',
+			'Call +44-1932-04-06-78',
+			'Call 01932-04-06-78',
 			'+44-20-2012-2019',
 			'Call +44.20.7946.0018',
 			'BenchPics.com'
