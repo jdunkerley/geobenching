@@ -15,7 +15,6 @@ import { Link, useFetcher } from "react-router";
 import {
   type ContactMessage,
   deleteMessage,
-  LIST_LIMIT,
   listMessages,
 } from "~/.server/contact";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
@@ -65,7 +64,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   requireAdmin(context);
   const db = bindings().DB;
   const requested = Number(new URL(request.url).searchParams.get("messages"));
-  const messagePage =
+  const requestedPage =
     Number.isInteger(requested) && requested > 0 ? requested - 1 : 0;
   const [queue, heldPhotos, flagged, queuedVisitPhotos, inbox] =
     await Promise.all([
@@ -73,7 +72,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       listHeldVisitPhotos(db),
       listFlaggedBenches(db),
       listPublishedVisitPhotosOfQueuedBenches(db),
-      listMessages(db, Date.now(), messagePage),
+      listMessages(db, Date.now(), requestedPage),
     ]);
   return {
     queue,
@@ -82,8 +81,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     queuedVisitPhotos,
     messages: inbox.messages,
     messageTotal: inbox.total,
-    messagePage,
-    messagePages: Math.max(1, Math.ceil(inbox.total / LIST_LIMIT)),
+    messagePage: inbox.page,
+    messagePages: inbox.pages,
   };
 }
 

@@ -41,7 +41,7 @@ const TRAP_FIELD = "contact_ref_x7";
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
   const env = bindings();
-  // Each sender (by account, or by IP address when signed out; neither is stored) gets a few attempts a minute,
+  // Each sender (by account, or by IP address when signed out; the IP is never stored) gets a few attempts a minute,
   // checked before the body is read.
   // This slows a script down; the daily caps in sendMessage are what keep signed-in senders reachable.
   // Signed-in senders are limited by Google account (its subject key, which survives deleting and recreating the
