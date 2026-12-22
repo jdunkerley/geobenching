@@ -443,7 +443,7 @@ export function BenchDrawer({
             {/* Close sits outside the scrolling body so it is always on screen, level with the drag bar. */}
             <DrawerClose
               aria-label="Close"
-              className="absolute end-3 top-2 z-10"
+              className="absolute end-3 top-2 z-10 bg-popover"
               render={<Button size="icon" variant="ghost" />}
             >
               <XIcon />
