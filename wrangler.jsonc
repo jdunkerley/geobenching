@@ -15,5 +15,13 @@
     }
   ],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "geobenching-photos" }],
+  // Per-sender limit on the contact form, keyed by account, or by IP address when signed out. Nothing is stored; see app/routes/contact.tsx.
+  "ratelimits": [
+    {
+      "name": "CONTACT_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 3, "period": 60 }
+    }
+  ],
   "ai": { "binding": "AI" }
 }
