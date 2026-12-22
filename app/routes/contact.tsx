@@ -36,7 +36,8 @@ const TRAP_FIELD = "contact_ref_x7";
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
   const env = bindings();
-  // Each sender (by IP address, which is not stored) gets a few attempts a minute, checked before the body is read.
+  // Each sender (by account, or by IP address when signed out; neither is stored) gets a few attempts a minute,
+  // checked before the body is read.
   // This slows a script down; the daily caps in sendMessage are what keep signed-in senders reachable.
   // Signed-in senders are limited by account, so people sharing a mobile or office address do not block each other.
   const userId = currentUser(context)?.id ?? null;

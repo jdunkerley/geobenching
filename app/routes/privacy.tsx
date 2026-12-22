@@ -129,8 +129,9 @@ export default function Privacy() {
         </ul>
         <p>
           Reports and your account identifier are visible only to our
-          moderators. Photos waiting for review are visible only to you and our
-          moderators.
+          moderators. If a bench is held because it was reported, its owner is
+          told only that it was reported, not by whom or why. Photos waiting for
+          review are visible only to you and our moderators.
         </p>
       </Section>
 
@@ -218,8 +219,10 @@ export default function Privacy() {
           <li>
             Your account, benches and visits: until you delete them or your
             account. A visit is also removed if the bench's owner deletes the
-            bench, or if your account is suspended. A suspended account's
-            benches are taken off the map but kept.
+            bench or their account, or if your account is suspended. A suspended
+            account's benches are taken off the map and their photos are
+            deleted, but their location, note and date are kept until the bench
+            or the account is deleted.
           </li>
           <li>
             Missing flags: until someone records a visit to the bench, a

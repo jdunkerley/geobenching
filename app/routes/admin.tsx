@@ -657,8 +657,8 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
         ))}
         {messageTotal > messages.length && (
           <p className="text-muted-foreground text-sm">
-            Showing the oldest {messages.length} of {messageTotal} messages.
-            Delete answered ones to see the rest.
+            Showing {messages.length} of {messageTotal} messages, complaints and
+            privacy requests first. Delete answered ones to see the rest.
           </p>
         )}
         {messages.map((item) => (

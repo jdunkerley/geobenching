@@ -94,7 +94,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 | `/me` | signed in (suspended users too) | Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account |
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban; contact messages (reply by email, then delete) |
 | `/privacy`, `/terms` | public | Privacy policy and terms of use (static pages, linked under the button on the map; signed out, the link says signing in accepts the terms); written for UK GDPR |
-| `/contact` | public | Private contact form for privacy requests, complaints and anything else; messages are stored in `contact_messages`, shown and deleted on `/admin`, pruned after a year; 3 attempts a minute per IP (rate limiting binding), 10 a day per account, 500 a day across anonymous senders |
+| `/contact` | public | Private contact form for privacy requests, complaints and anything else; messages are stored in `contact_messages`, shown and deleted on `/admin`, pruned after a year; 3 attempts a minute per account, or per IP when signed out (rate limiting binding), 10 a day per account, 500 a day across anonymous senders |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
 | `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000, with visit count, last visit month and the missing flag |
