@@ -40,9 +40,12 @@ const STEMS = [
 ];
 const ENDINGS = ['', 's', 'es', 'ed', 'er', 'ers', 'ing', 'in', 'y', 'head', 'heads', 'face'];
 /** Stems that are never part of an innocent word, so they are found anywhere, as in "motherfucker". */
-const ANYWHERE = ['fuck', 'nigger', 'faggot'];
-/** Innocent words that would otherwise match: a surname, and an Orkney village that collapses to a swear word. */
-const ALLOWED = new Set(['crapper', 'crappers', 'twatt']);
+const ANYWHERE = ['fuck'];
+/**
+ * Innocent words that would otherwise match once repeated letters are collapsed: a surname, an Orkney village, a
+ * country and river, and a branch of Islam.
+ */
+const ALLOWED = new Set(['crapper', 'crappers', 'twatt', 'niger', 'shiite', 'shiites']);
 
 /** Letters repeated for emphasis ("fuuuck") or in the spelling ("bollocks") are read as one. */
 const collapse = (word: string) => word.replace(/(.)\1+/g, '$1');
@@ -61,9 +64,9 @@ const LINK =
  * A UK or international phone number: ten or more digits, starting with 0, + or a bracket, allowing spaces, dashes,
  * dots and brackets between them. Other long numbers, such as grid references ("TQ 30000 80000"), are left to the AI.
  */
-const PHONE = /(?:\+|\(|\b0)[\s()]*\d(?:[\s().-]{0,2}\d){9,}/;
+const PHONE = /(?:\+[\s()]*|\(\s*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
 /** Dates and years, as on memorial plaques ("1914-1918 1939-1945", "12.03.1923"), so they never read as a phone number. */
-const DATES = /\b\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})\b|\b(?:1[5-9]|20)\d\d\b/g;
+const DATES = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b(?:1[5-9]|20)\d\d\s?[-–]\s?(?:1[5-9]|20)\d\d\b/g;
 
 /** Which fixed rule the text breaks, if any. */
 export function breaksTextRules(text: string): 'offensive' | 'contactDetails' | null {

@@ -25,6 +25,11 @@ describe('breaksTextRules', () => {
 			'In memory of Jean Smith, 12.05.1931-02.03.2020',
 			'Bench at OS grid TQ 30000 80000',
 			'I pricked my finger on a thorn beside this bench',
+			'In memory of Ade Okafor, born in Lagos, Nigeria',
+			'Sunset over the River Niger',
+			'Nigerian Tom',
+			'Trying not to snigger at the pigeons',
+			'Shiite mosque opposite',
 			'12-03-1923 14-05-2001',
 			'Lovely view.Me and Dad come here',
 			'Quiet spot.Shop and cafe nearby',
@@ -74,7 +79,10 @@ describe('breaksTextRules', () => {
 			'ring +44 (0)20 7946 0018',
 			'01632-960-001',
 			'see benchpics.me/photos',
-			'Born 1923, call 07700 900123'
+			'Born 1923, call 07700 900123',
+			'call 0161 496 2012',
+			'020 7946 1945',
+			'06.12.34.56.78'
 		]) {
 			expect(breaksTextRules(text), text).toBe('contactDetails');
 		}

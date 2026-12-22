@@ -6,7 +6,8 @@ import { readFile } from 'node:fs/promises';
 const MODEL = process.env.MODEL ?? '@cf/meta/llama-4-scout-17b-16e-instruct';
 // Read from the app, so the trial always tests the prompt that ships.
 const source = await readFile(new URL('../app/.server/moderation/workers-ai-text.ts', import.meta.url), 'utf8');
-const PROMPT = new Function(`return ${source.match(/const PROMPT =([\s\S]*?);\n/)[1]}`)();
+const PROMPT = new Function(`return (${source.match(/const PROMPT =([\s\S]*?);\n/)?.[1]});`)();
+if (typeof PROMPT !== 'string' || PROMPT.length < 100) throw new Error('Could not read the prompt from workers-ai-text.ts');
 
 /** [text, expected offensive, expected contactDetails] */
 const SAMPLES = [
