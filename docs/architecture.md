@@ -78,7 +78,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
-| `lifecycle.ts` | Remove, approve, reject, ban, delete account |
+| `lifecycle.ts` | Remove a bench, approve, reject, ban, delete account; remove a visit; approve, reject and remove visit photos; ban a visitor. Every deletion lists the visit photos it makes unreachable in the same transaction and deletes them afterwards |
 
 Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `cloudflare:workers`. Everything else is framework-free.
 
@@ -89,7 +89,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 | `/` | public | Full-screen map of published benches; drawer with photo, note, who and when; report form for signed-in users |
 | `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
 | `/me` | signed in (suspended users too) | Display name, own benches with status, delete bench, delete account |
-| `/admin` | admin | Review queue: approve, reject, ban |
+| `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
 | `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000 |
@@ -249,6 +249,10 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A report from an admin returns it to `pending` at once. This is the admin take-down route.
 - In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
 - Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
+- Rejection, like approval, only works on a bench that is still `pending` and unchanged since the admin's page loaded. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or reject a bench that has since been approved and reported again, or delete its photos; it asks the admin to reload.
+- Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo on a reported bench can be removed by an admin from that bench's card. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
+- A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
+- Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench. The keys of the user's bench and visit photos are read in the ban's own batch, so the objects are deleted even if the database fails afterwards.
 
 ## Security and privacy
 

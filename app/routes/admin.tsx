@@ -3,15 +3,38 @@ import {
   CircleCheckIcon,
   EllipsisIcon,
   FlagIcon,
+  MapPinOffIcon,
   ShieldAlertIcon,
+  Trash2Icon,
   UserXIcon,
   XIcon,
 } from "lucide-react";
 import { useFetcher } from "react-router";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
-import { approveBench, banBenchOwner, rejectBench } from "~/.server/lifecycle";
+import {
+  approveBench,
+  approveVisitPhoto,
+  banBenchOwner,
+  banVisitor,
+  rejectBench,
+  rejectVisitPhoto,
+  removeVisitPhoto,
+} from "~/.server/lifecycle";
+import {
+  clearMissingFlags,
+  type FlaggedBench,
+  listFlaggedBenches,
+  markGone,
+} from "~/.server/missing";
 import { listQueue, type QueueItem } from "~/.server/reports";
+import {
+  type HeldVisitPhoto,
+  listHeldVisitPhotos,
+  listPublishedVisitPhotosOfQueuedBenches,
+  type QueuedBenchVisitPhoto,
+} from "~/.server/visits";
 import { AppHeader } from "~/components/app-header";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardFooter, CardPanel } from "~/components/ui/card";
@@ -23,6 +46,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { formatMonth } from "~/lib/format";
 import type { Route } from "./+types/admin";
 
 export function meta() {
@@ -31,8 +55,25 @@ export function meta() {
 
 export async function loader({ context }: Route.LoaderArgs) {
   requireAdmin(context);
-  return { queue: await listQueue(bindings().DB) };
+  const db = bindings().DB;
+  const [queue, heldPhotos, flagged, queuedVisitPhotos] = await Promise.all([
+    listQueue(db),
+    listHeldVisitPhotos(db),
+    listFlaggedBenches(db),
+    listPublishedVisitPhotosOfQueuedBenches(db),
+  ]);
+  return { queue, heldPhotos, flagged, queuedVisitPhotos };
 }
+
+/** Returned when what the admin saw has changed since the page loaded. */
+const stale = () =>
+  Response.json(
+    {
+      message:
+        "This has changed since the page loaded. Reload and review it again.",
+    },
+    { status: 409 },
+  );
 
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
@@ -44,33 +85,64 @@ export async function action({ request, context }: Route.ActionArgs) {
     return typeof value === "string" && value ? value : null;
   };
   const benchId = text("benchId");
+  const photoKey = text("photoKey");
+  const revision = text("revision");
 
   switch (text("intent")) {
     case "approve": {
-      const revision = text("revision");
       if (!benchId || !revision) break;
       // False means the bench changed after this page was loaded, for example new reports arrived.
-      if (!(await approveBench(env.DB, benchId, revision))) {
-        return Response.json(
-          {
-            message:
-              "This bench has changed since the page loaded. Reload and review it again.",
-          },
-          { status: 409 },
-        );
-      }
+      if (!(await approveBench(env.DB, benchId, revision))) return stale();
       return { ok: true };
     }
     case "reject":
-      if (!benchId) break;
-      await rejectBench(env.DB, env.PHOTOS, benchId);
-      return { ok: true };
+      if (!benchId || !revision) break;
+      // False means the bench changed after this page was loaded: it left the queue (approved, rejected or marked
+      // gone), or left and came back with new reports.
+      return (await rejectBench(env.DB, env.PHOTOS, benchId, revision))
+        ? { ok: true }
+        : stale();
     case "ban":
       if (!benchId) break;
       // Anything but "banned" (bench or owner gone, or the owner is an admin) is reported as a failure.
       if ((await banBenchOwner(env.DB, env.PHOTOS, benchId)) !== "banned")
         break;
       return { ok: true };
+    case "approveVisitPhoto":
+      if (!photoKey) break;
+      return (await approveVisitPhoto(env.DB, photoKey))
+        ? { ok: true }
+        : stale();
+    case "rejectVisitPhoto":
+      if (!photoKey) break;
+      return (await rejectVisitPhoto(env.DB, env.PHOTOS, photoKey))
+        ? { ok: true }
+        : stale();
+    case "removeVisitPhoto":
+      if (!photoKey) break;
+      return (await removeVisitPhoto(env.DB, env.PHOTOS, photoKey))
+        ? { ok: true }
+        : stale();
+    case "banVisitor": {
+      if (!photoKey) break;
+      const result = await banVisitor(env.DB, env.PHOTOS, photoKey);
+      // The held photo was approved, replaced or removed after the page loaded: nobody is banned.
+      if (result === "stale") return stale();
+      // The visitor is an admin.
+      if (result !== "banned") break;
+      return { ok: true };
+    }
+    case "markGone":
+      if (!benchId || !revision) break;
+      // goneBenchId confirms which bench this request actually marked gone (Task 6 links to it).
+      return (await markGone(env.DB, benchId, revision))
+        ? { ok: true, goneBenchId: benchId }
+        : stale();
+    case "clearMissing":
+      if (!benchId || !revision) break;
+      return (await clearMissingFlags(env.DB, benchId, revision))
+        ? { ok: true }
+        : stale();
   }
   return Response.json(
     { message: "That action could not be carried out." },
@@ -78,9 +150,110 @@ export async function action({ request, context }: Route.ActionArgs) {
   );
 }
 
-function QueueCard({ item }: { item: QueueItem }) {
+/** The main photo with the thumbnail inset: the thumbnail is a separate upload and is published too, so it is reviewed as well. */
+function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
+  return (
+    <div className="relative">
+      <a href={`/photos/${photoKey}/main`} target="_blank" rel="noopener">
+        <img
+          src={`/photos/${photoKey}/main`}
+          alt={alt}
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+      </a>
+      <a
+        href={`/photos/${photoKey}/thumb`}
+        target="_blank"
+        rel="noopener"
+        className="absolute bottom-2 left-2"
+      >
+        <img
+          src={`/photos/${photoKey}/thumb`}
+          alt="Thumbnail as it will be published"
+          className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
+        />
+      </a>
+    </div>
+  );
+}
+
+const messageOf = (data: unknown) =>
+  (data as { message?: string } | undefined)?.message;
+
+/**
+ * Where an action's error appears. It is rendered before any message arrives (an output element is a polite live
+ * region), so screen readers announce a message such as "Reload and review it again" when it appears.
+ */
+function ActionMessage({
+  message,
+  className,
+}: {
+  message: string | undefined;
+  className: string;
+}) {
+  return (
+    <output className={`block text-destructive-foreground ${className}`}>
+      {message}
+    </output>
+  );
+}
+
+/** A published visit photo on a reported bench, with "Remove photo". */
+function VisitPhotoTile({ photo }: { photo: QueuedBenchVisitPhoto }) {
   const fetcher = useFetcher();
-  const message = (fetcher.data as { message?: string } | undefined)?.message;
+  const message = messageOf(fetcher.data);
+  return (
+    <li className="flex flex-col gap-1">
+      <a
+        href={`/photos/${photo.photoKey}/main`}
+        target="_blank"
+        rel="noopener"
+        aria-label={`Full-size picture taken by ${photo.visitorName}, opens in a new tab`}
+      >
+        <img
+          src={`/photos/${photo.photoKey}/thumb`}
+          alt={`Taken by ${photo.visitorName}`}
+          className="aspect-square w-full rounded-lg bg-muted object-cover"
+        />
+      </a>
+      <p className="truncate text-muted-foreground text-xs">
+        {photo.visitorName}
+      </p>
+      <ConfirmDialog
+        trigger={
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+            Remove photo
+          </Button>
+        }
+        title="Remove this photo?"
+        description="The visit stays, but this photo is deleted. This cannot be undone."
+        action="Remove photo"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "removeVisitPhoto", photoKey: photo.photoKey },
+            { method: "post" },
+          )
+        }
+      />
+      <ActionMessage message={message} className="text-xs" />
+    </li>
+  );
+}
+
+function QueueCard({
+  item,
+  visitPhotos,
+}: {
+  item: QueueItem;
+  visitPhotos: QueuedBenchVisitPhoto[];
+}) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
   const busy = fetcher.state !== "idle";
   const send = (intent: "approve" | "reject" | "ban") =>
     fetcher.submit(
@@ -91,32 +264,7 @@ function QueueCard({ item }: { item: QueueItem }) {
   return (
     <Card>
       <CardPanel className="flex flex-col gap-3">
-        <div className="relative">
-          <a
-            href={`/photos/${item.photoKey}/main`}
-            target="_blank"
-            rel="noopener"
-          >
-            <img
-              src={`/photos/${item.photoKey}/main`}
-              alt="Submitted bench"
-              className="aspect-4/3 w-full rounded-xl object-cover"
-            />
-          </a>
-          {/* The thumbnail is a separate upload and is published too, so it must be reviewed as well. */}
-          <a
-            href={`/photos/${item.photoKey}/thumb`}
-            target="_blank"
-            rel="noopener"
-            className="absolute bottom-2 left-2"
-          >
-            <img
-              src={`/photos/${item.photoKey}/thumb`}
-              alt="Thumbnail as it will be published"
-              className="block w-20 rounded-lg border-2 border-white bg-muted shadow-md"
-            />
-          </a>
-        </div>
+        <PhotoPair photoKey={item.photoKey} alt="Submitted bench" />
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="font-medium">{item.note ?? "No note"}</p>
@@ -171,10 +319,19 @@ function QueueCard({ item }: { item: QueueItem }) {
             </AlertDescription>
           </Alert>
         )}
+
+        {visitPhotos.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="font-medium text-sm">Visit photos</p>
+            <ul className="grid grid-cols-3 gap-2">
+              {visitPhotos.map((photo) => (
+                <VisitPhotoTile key={photo.photoKey} photo={photo} />
+              ))}
+            </ul>
+          </div>
+        )}
       </CardPanel>
-      {message && (
-        <p className="text-destructive-foreground text-sm">{message}</p>
-      )}
+      <ActionMessage message={message} className="text-sm" />
       <CardFooter className="grid grid-cols-2 gap-2">
         <Button
           variant="destructive-outline"
@@ -193,19 +350,142 @@ function QueueCard({ item }: { item: QueueItem }) {
   );
 }
 
+function HeldVisitPhotoCard({ item }: { item: HeldVisitPhoto }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (
+    intent: "approveVisitPhoto" | "rejectVisitPhoto" | "banVisitor",
+  ) => fetcher.submit({ intent, photoKey: item.photoKey }, { method: "post" });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <PhotoPair
+          photoKey={item.photoKey}
+          alt={`The bench, taken by ${item.visitorName}`}
+        />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium">Visit photo by {item.visitorName}</p>
+            <p className="truncate text-muted-foreground text-sm">
+              At {item.benchNote ?? "a bench with no note"}
+            </p>
+          </div>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => send("banVisitor")}
+              >
+                <UserXIcon />
+                Ban {item.visitorName}, remove their visits and reject their
+                benches
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+        <Alert variant="warning">
+          <ShieldAlertIcon />
+          <AlertTitle>Held by the automated check</AlertTitle>
+          <AlertDescription>
+            {item.moderationReason ??
+              "No decision was recorded. The check may not have finished."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      <ActionMessage message={message} className="text-sm" />
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="destructive-outline"
+          disabled={busy}
+          onClick={() => send("rejectVisitPhoto")}
+        >
+          <XIcon />
+          Reject photo
+        </Button>
+        <Button disabled={busy} onClick={() => send("approveVisitPhoto")}>
+          <CheckIcon />
+          Approve photo
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function MissingCard({ item }: { item: FlaggedBench }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const busy = fetcher.state !== "idle";
+  const send = (intent: "markGone" | "clearMissing") =>
+    fetcher.submit(
+      { intent, benchId: item.benchId, revision: item.revision },
+      { method: "post" },
+    );
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-3">
+        <img
+          src={`/photos/${item.photoKey}/main`}
+          alt="Bench reported missing"
+          className="aspect-4/3 w-full rounded-xl object-cover"
+        />
+        <p className="font-medium">{item.note ?? "No note"}</p>
+        <Alert variant="warning">
+          <MapPinOffIcon />
+          <AlertTitle>Reported missing by {item.reportCount} people</AlertTitle>
+          <AlertDescription>
+            {item.lastVisited
+              ? `Last visited ${formatMonth(item.lastVisited)}.`
+              : "Nobody has recorded a visit."}
+          </AlertDescription>
+        </Alert>
+      </CardPanel>
+      <ActionMessage message={message} className="text-sm" />
+      <CardFooter className="grid grid-cols-2 gap-2">
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => send("clearMissing")}
+        >
+          Clear flag
+        </Button>
+        <Button
+          variant="destructive"
+          disabled={busy}
+          onClick={() => send("markGone")}
+        >
+          <MapPinOffIcon />
+          Mark as gone
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
 export default function Admin({ loaderData }: Route.ComponentProps) {
-  const { queue } = loaderData;
+  const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
+  const total = queue.length + heldPhotos.length + flagged.length;
 
   return (
     <div className="min-h-dvh">
       <AppHeader title="Review queue" />
       <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-5">
         <p className="text-muted-foreground text-sm">
-          {queue.length === 1 ? "1 bench is" : `${queue.length} benches are`}{" "}
-          waiting for a decision.
+          {total === 1 ? "1 item is" : `${total} items are`} waiting for a
+          decision.
         </p>
 
-        {queue.length === 0 && (
+        {total === 0 && (
           <Empty className="py-16">
             <EmptyHeader>
               <EmptyMedia variant="icon">
@@ -220,7 +500,19 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
         )}
 
         {queue.map((item) => (
-          <QueueCard key={item.id} item={item} />
+          <QueueCard
+            key={item.id}
+            item={item}
+            visitPhotos={queuedVisitPhotos.filter(
+              (photo) => photo.benchId === item.id,
+            )}
+          />
+        ))}
+        {heldPhotos.map((item) => (
+          <HeldVisitPhotoCard key={item.photoKey} item={item} />
+        ))}
+        {flagged.map((item) => (
+          <MissingCard key={item.benchId} item={item} />
         ))}
       </main>
     </div>
