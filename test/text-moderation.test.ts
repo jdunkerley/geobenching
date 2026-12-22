@@ -30,6 +30,10 @@ describe('breaksTextRules', () => {
 			'Nigerian Tom',
 			'Trying not to snigger at the pigeons',
 			'Shiite mosque opposite',
+			'In memory of Kike Garcia',
+			'On the walk to the pub that serves faggots and peas',
+			'Bench at OS grid (30000 80000), square TQ',
+			'Overlooks the harbour.Net drying racks are still there',
 			'12-03-1923 14-05-2001',
 			'Lovely view.Me and Dad come here',
 			'Quiet spot.Shop and cafe nearby',
@@ -60,7 +64,6 @@ describe('breaksTextRules', () => {
 			'shite view',
 			'fu​ck',
 			'n1gger',
-			'faggots',
 			'twats',
 			'şhit',
 			'a total dickhead'
@@ -82,7 +85,10 @@ describe('breaksTextRules', () => {
 			'Born 1923, call 07700 900123',
 			'call 0161 496 2012',
 			'020 7946 1945',
-			'06.12.34.56.78'
+			'06.12.34.56.78',
+			'Call 020 7946 2001',
+			'(0161) 496 2012',
+			'BenchPics.com'
 		]) {
 			expect(breaksTextRules(text), text).toBe('contactDetails');
 		}

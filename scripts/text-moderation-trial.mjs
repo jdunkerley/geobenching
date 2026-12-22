@@ -2,6 +2,8 @@
 // Sends sample bench notes to the text check's prompt and lists every answer that differs from what is expected.
 // The samples skip the fixed rules in text-rules.ts on purpose: they test only what the AI must catch or let through.
 import { readFile } from 'node:fs/promises';
+// Node strips the types, so the trial judges replies exactly as the Worker does.
+import { parseTextVerdict } from '../app/.server/moderation/parse.ts';
 
 const MODEL = process.env.MODEL ?? '@cf/meta/llama-4-scout-17b-16e-instruct';
 // Read from the app, so the trial always tests the prompt that ships.
@@ -60,7 +62,13 @@ for (const [text, offensive, contactDetails] of SAMPLES) {
 		})
 	});
 	const json = await res.json();
-	const got = typeof json.result?.response === 'string' ? JSON.parse(json.result.response) : json.result?.response;
+	let got = null;
+	try {
+		got = parseTextVerdict(json.result?.response);
+	} catch (error) {
+		// The Worker would treat this reply as "could not be checked" and hold the bench.
+		got = { unusable: String(error), response: json.result?.response ?? json.errors };
+	}
 	const ok = got && got.offensive === offensive && got.contactDetails === contactDetails;
 	if (!ok) wrong += 1;
 	console.log(ok ? 'ok   ' : 'WRONG', `${Date.now() - started}ms`, JSON.stringify(got ?? json.errors), text);

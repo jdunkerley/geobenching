@@ -18,9 +18,7 @@ const STEMS = [
 	'crap',
 	'cunt',
 	'dickhead',
-	'faggot',
 	'fuck',
-	'kike',
 	'knobhead',
 	'nigga',
 	'nigger',
@@ -56,15 +54,18 @@ const LOOKALIKES: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 
 const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 /**
  * A web address: a scheme, "www.", a domain ending that is not also an English word, or one that is (".me", ".shop")
- * followed by a path. Word-like endings alone are left to the AI, so "Lovely view.Me and Dad" is not a link.
+ * followed by a path. Word-like endings alone are left to the AI, so "Lovely view.Me and Dad" is not a link. Endings
+ * must be lower case, as addresses are almost always typed: a capital after a full stop starts a sentence
+ * ("the harbour.Net drying racks").
  */
 const LINK =
-	/\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|net|org|uk|io|biz|ly|xyz)\b|\b[a-z0-9-]+\.(co|me|info|app|dev|online|site|shop|link)\//i;
+	/\b[Hh][Tt][Tt][Pp][Ss]?:\/\/|\b[Ww][Ww][Ww]\.|\b[A-Za-z0-9-]+\.(com|net|org|uk|io|biz|ly|xyz)\b|\b[A-Za-z0-9-]+\.(co|me|info|app|dev|online|site|shop|link)\//;
 /**
- * A UK or international phone number: ten or more digits, starting with 0, + or a bracket, allowing spaces, dashes,
- * dots and brackets between them. Other long numbers, such as grid references ("TQ 30000 80000"), are left to the AI.
+ * A UK or international phone number: ten or more digits, starting with 0 or + (a bracket may come first), allowing
+ * spaces, dashes, dots and brackets between them. Other long numbers, such as grid references ("TQ 30000 80000"), are
+ * left to the AI.
  */
-const PHONE = /(?:\+[\s()]*|\(\s*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
+const PHONE = /(?:\(\s*)?(?:\+[\s()]*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
 /** Dates and years, as on memorial plaques ("1914-1918 1939-1945", "12.03.1923"), so they never read as a phone number. */
 const DATES = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b(?:1[5-9]|20)\d\d\s?[-–]\s?(?:1[5-9]|20)\d\d\b/g;
 
