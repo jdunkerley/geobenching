@@ -440,8 +440,16 @@ export function BenchDrawer({
       <DrawerPopup ref={popupRef} showBar className="mx-auto max-w-lg">
         {benchId && (
           <>
+            {/* Close sits outside the scrolling body so it is always on screen, level with the drag bar. */}
+            <DrawerClose
+              aria-label="Close"
+              className="absolute end-3 top-2 z-10"
+              render={<Button size="icon" variant="ghost" />}
+            >
+              <XIcon />
+            </DrawerClose>
             {/* One scrolling body: separate DrawerPanels each claim full height and split the drawer between them. */}
-            <DrawerPanel className="flex flex-col gap-2 pt-7! pb-4!">
+            <DrawerPanel className="flex flex-col gap-2 pt-12! pb-4!">
               <div className="relative">
                 {bench ? (
                   <img
@@ -495,20 +503,13 @@ export function BenchDrawer({
                   ))}
                 </div>
               )}
-              <DrawerHeader className="relative mt-2 p-0! pe-12!">
+              <DrawerHeader className="mt-2 p-0!">
                 <DrawerTitle>
                   {bench ? (bench.note ?? "A bench") : "Bench"}
                 </DrawerTitle>
                 <DrawerDescription>
                   {bench ? describeBench(bench) : loadFailed ? "" : "Loading…"}
                 </DrawerDescription>
-                <DrawerClose
-                  aria-label="Close"
-                  className="absolute end-0 -top-2"
-                  render={<Button size="icon" variant="ghost" />}
-                >
-                  <XIcon />
-                </DrawerClose>
               </DrawerHeader>
               {current?.missing && (
                 <div>
@@ -541,12 +542,13 @@ export function BenchDrawer({
                   </Button>
                 )}
               </div>
-              <div className={notice ? undefined : "sr-only"}>
-                <p className="text-muted-foreground text-sm" role="status">
-                  {notice ?? ""}
-                </p>
-              </div>
             </DrawerPanel>
+            {/* Outside the scrolling body, next to the footer actions whose outcome it reports. */}
+            <div className={notice ? "px-6 pb-3" : "sr-only"}>
+              <p className="text-muted-foreground text-sm" role="status">
+                {notice ?? ""}
+              </p>
+            </div>
             {user && current?.status === "published" && (
               <DrawerFooter>
                 <div ref={footerRef} className="flex w-full flex-col gap-3">
