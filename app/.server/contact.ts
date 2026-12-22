@@ -35,14 +35,24 @@ export type SendResult = 'sent' | 'invalid_topic' | 'invalid_reply_to' | 'invali
  * parameters or recipients into the admin's reply link. Rejects a few unusual but valid addresses, which is fine.
  */
 const EMAIL =
-	/^[A-Za-z0-9!#$'*+/=^_`{|}~-]+(\.[A-Za-z0-9!#$'*+/=^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$/;
+	/^[A-Za-z0-9!#$'*+/=^_`{|}~-]+(\.[A-Za-z0-9!#$'*+/=^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9-]+)$/;
 
 export function isTopic(value: unknown): value is Topic {
 	return typeof value === 'string' && (TOPICS as readonly string[]).includes(value);
 }
 
 export function isReplyAddress(value: string): boolean {
-	return value.length <= LIMITS.replyTo && EMAIL.test(value);
+	// SMTP allows at most 64 characters before the @ and 63 in each part of the domain.
+	const at = value.lastIndexOf('@');
+	return (
+		value.length <= LIMITS.replyTo &&
+		EMAIL.test(value) &&
+		at <= 64 &&
+		value
+			.slice(at + 1)
+			.split('.')
+			.every((label) => label.length <= 63)
+	);
 }
 
 const prune = (db: D1Database, now: number) => db.prepare('DELETE FROM contact_messages WHERE created_at <= ?').bind(now - RETENTION_MS);

@@ -61,6 +61,8 @@ describe('contact messages', () => {
 			'first..last@example.com',
 			'.first@example.com',
 			'first.@example.com',
+			`${'a'.repeat(65)}@example.com`,
+			`a@${'b'.repeat(64)}.com`,
 			`${'a'.repeat(LIMITS.replyTo)}@example.com`,
 			42
 		]) {
@@ -88,6 +90,8 @@ describe('contact messages', () => {
 		}
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `first.last+tag-${now}@mail.example.co.uk` }, now)).toBe('sent');
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `idn-${now}@example.xn--p1ai` }, now)).toBe('sent');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `idn-upper-${now}@EXAMPLE.XN--P1AI` }, now)).toBe('sent');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `${'a'.repeat(64)}@example.com` }, now)).toBe('sent');
 	});
 
 	it('stops accepting anonymous messages at the daily cap, without blocking signed-in senders', async () => {

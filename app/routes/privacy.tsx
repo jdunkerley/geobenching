@@ -17,10 +17,12 @@ export default function Privacy() {
         </p>
         <p>
           To contact us about your data, or to make a complaint, use our{" "}
-          <Link to="/contact">private contact form</Link>. Only we can read what
-          you send. We reply by email within one month, and acknowledge a
-          complaint about how we handle your data within 30 days. You do not
-          need an account. Bug reports and ideas are welcome as public issues on{" "}
+          <Link to="/contact">private contact form</Link>. Within GeoBenching,
+          only our moderators can read what you send. It is stored with our
+          hosting provider, Cloudflare. We reply by email within one month, and
+          acknowledge a complaint about how we handle your data within 30 days.
+          You do not need an account. Bug reports and ideas are welcome as
+          public issues on{" "}
           <a href={CONTACT_URL}>the GeoBenching GitHub project</a>.
         </p>
       </Section>
@@ -196,8 +198,8 @@ export default function Privacy() {
             </a>
             . Where a transfer is eligible, it relies on Cloudflare's
             certification under the UK Extension to the EU-US Data Privacy
-            Framework. Otherwise it uses the UK International Data Transfer
-            Addendum to the EU standard contractual clauses.
+            Framework. Other restricted transfers use the UK International Data
+            Transfer Addendum to the EU standard contractual clauses.
           </li>
           <li>
             <strong>OpenFreeMap</strong> serves the map. Your browser fetches

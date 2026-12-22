@@ -94,8 +94,9 @@ export default function Contact() {
               Thank you, your message has been sent.
             </p>
             <p className="text-muted-foreground">
-              Only we can read it. We will reply by email, within one month, and
-              acknowledge a complaint about how we handle data within 30 days.
+              Only our moderators can read it. We will reply by email, within
+              one month, and acknowledge a complaint about how we handle data
+              within 30 days.
             </p>
             <p>
               <Link
@@ -110,9 +111,9 @@ export default function Contact() {
           <>
             <p className="text-muted-foreground">
               Use this form for privacy requests, complaints or anything else.
-              Only we can read what you send. We reply by email within one
-              month, and acknowledge a complaint about how we handle data within
-              30 days. See the{" "}
+              Only our moderators can read what you send. We reply by email
+              within one month, and acknowledge a complaint about how we handle
+              data within 30 days. See the{" "}
               <Link
                 to="/privacy"
                 className="font-medium text-primary underline underline-offset-2"
