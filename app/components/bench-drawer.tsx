@@ -458,7 +458,7 @@ export function BenchDrawer({
                         ? "The bench, taken by a visitor"
                         : (bench.note ?? "A bench")
                     }
-                    className="aspect-4/3 w-full rounded-xl bg-muted object-cover"
+                    className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
                   />
                 ) : (
                   <div className="aspect-4/3 w-full rounded-xl bg-muted" />
@@ -838,7 +838,7 @@ function VisitSheet({
             <img
               src={preview}
               alt="The bench as you saw it"
-              className="aspect-4/3 w-full rounded-xl object-cover"
+              className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
             />
           )}
           <div className="flex gap-2">
