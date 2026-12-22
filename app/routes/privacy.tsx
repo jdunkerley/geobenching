@@ -179,8 +179,11 @@ export default function Privacy() {
         <p>
           Every uploaded photo is checked automatically using Cloudflare's AI
           service. The check decides whether the photo is published, held for a
-          person to review, or rejected. If a decision affects you, you will see
-          it on your My benches page. A moderator can review held photos and
+          person to review, or rejected. Bench notes and new display names are
+          checked the same way, and against a list of words and patterns, for
+          offensive language and contact details. Text that fails is not saved,
+          and you are asked to change it. If a decision affects you, you will
+          see it on your My benches page. A moderator can review held photos and
           remove any content, including notes, that breaks the terms. If you
           think we got it wrong, contact us.
         </p>
@@ -199,9 +202,9 @@ export default function Privacy() {
           </li>
           <li>
             <strong>Cloudflare</strong> hosts the app, its database and photo
-            storage, provides the automated photo check, and keeps request logs.
-            Cloudflare is based in the United States and may process data there.
-            Transfers to Cloudflare are covered by its{" "}
+            storage, provides the automated photo and text checks, and keeps
+            request logs. Cloudflare is based in the United States and may
+            process data there. Transfers to Cloudflare are covered by its{" "}
             <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">
               data processing addendum
             </a>

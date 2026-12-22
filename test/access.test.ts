@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { canViewPhoto, servePhoto, visitPhotoAccess } from '../app/.server/access';
 import { getBench, setBenchStatus } from '../app/.server/benches';
-import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { CLEAN, FakeModerator, FakeTextChecker } from '../app/.server/moderation/fake';
 import type { Verdict } from '../app/.server/types';
 import { createBench } from '../app/.server/upload';
 import { submitVisit } from '../app/.server/visit-upload';
@@ -11,13 +11,17 @@ import { buildJpeg, makeUser, visitRow } from './helpers';
 
 async function upload(verdict = CLEAN) {
 	const owner = await makeUser();
-	const result = await createBench({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict) }, owner, {
-		main: buildJpeg(),
-		thumb: buildJpeg({ width: 400, height: 300 }),
-		lat: 1,
-		lng: 1,
-		note: null
-	});
+	const result = await createBench(
+		{ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict), textChecker: new FakeTextChecker() },
+		owner,
+		{
+			main: buildJpeg(),
+			thumb: buildJpeg({ width: 400, height: 300 }),
+			lat: 1,
+			lng: 1,
+			note: null
+		}
+	);
 	if (result.kind !== 'created') throw new Error(result.message);
 	return { owner, bench: (await getBench(env.DB, result.benchId))! };
 }

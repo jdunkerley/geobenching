@@ -1,6 +1,7 @@
-import type { Verdict } from '../types';
+import type { TextVerdict, Verdict } from '../types';
 
-export function parseVerdict(raw: unknown): Verdict {
+/** The model's reply as an object: either already parsed, or the first JSON object in its text. */
+function toObject(raw: unknown): Record<string, unknown> {
 	let value: unknown = raw;
 	if (typeof raw === 'string') {
 		const start = raw.indexOf('{');
@@ -11,7 +12,11 @@ export function parseVerdict(raw: unknown): Verdict {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		throw new Error('Moderation reply was not an object');
 	}
-	const v = value as Record<string, unknown>;
+	return value as Record<string, unknown>;
+}
+
+export function parseVerdict(raw: unknown): Verdict {
+	const v = toObject(raw);
 	for (const key of ['isBench', 'unsafe', 'hasPeopleOrPlates'] as const) {
 		if (typeof v[key] !== 'boolean') throw new Error(`Moderation reply is missing boolean "${key}"`);
 	}
@@ -20,4 +25,12 @@ export function parseVerdict(raw: unknown): Verdict {
 		unsafe: v.unsafe as boolean,
 		hasPeopleOrPlates: v.hasPeopleOrPlates as boolean
 	};
+}
+
+export function parseTextVerdict(raw: unknown): TextVerdict {
+	const v = toObject(raw);
+	for (const key of ['offensive', 'contactDetails'] as const) {
+		if (typeof v[key] !== 'boolean') throw new Error(`Text check reply is missing boolean "${key}"`);
+	}
+	return { offensive: v.offensive as boolean, contactDetails: v.contactDetails as boolean };
 }

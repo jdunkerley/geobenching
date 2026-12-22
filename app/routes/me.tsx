@@ -11,6 +11,7 @@ import { setDisplayName } from "~/.server/auth/users";
 import { getBench, listByUser } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireSignedIn } from "~/.server/guard";
 import { deleteAccount, removeBench, removeVisit } from "~/.server/lifecycle";
+import { getTextChecker } from "~/.server/moderation";
 import { listMyVisits } from "~/.server/my-visits";
 import { AppHeader } from "~/components/app-header";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -82,6 +83,7 @@ export async function action({ request, context }: Route.ActionArgs) {
       const name = form.get("displayName");
       const result = await setDisplayName(
         env.DB,
+        getTextChecker(env),
         user.id,
         typeof name === "string" ? name : "",
       );

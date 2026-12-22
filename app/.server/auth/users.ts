@@ -1,5 +1,6 @@
+import { checkText } from '../moderation/text';
 import { subjectKeyFor } from '../subject';
-import type { Role, User } from '../types';
+import type { Role, TextChecker, User } from '../types';
 
 type Row = { id: string; display_name: string; role: Role; banned: number };
 const toUser = (r: Row): User => ({ id: r.id, displayName: r.display_name, role: r.role, banned: r.banned === 1 });
@@ -29,11 +30,27 @@ export async function upsertGoogleUser(
 	return { user: toUser(created), created: true };
 }
 
-export async function setDisplayName(db: D1Database, userId: string, name: string): Promise<{ ok: true } | { ok: false; error: string }> {
+const NAME_REFUSED = {
+	offensive: 'Please choose a different display name. It looks like it contains language we do not allow on the map.',
+	contactDetails: 'Display names cannot include an email address, phone number, link or home address.'
+} as const;
+
+/**
+ * Changes a display name. It is checked like a bench note, but if the AI check is unavailable the name is saved once
+ * it passes the fixed rules: refusing everyone's name changes during an outage would be worse than the risk.
+ */
+export async function setDisplayName(
+	db: D1Database,
+	checker: TextChecker,
+	userId: string,
+	name: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
 	const trimmed = name.trim();
 	if (trimmed.length < 1 || trimmed.length > 40) {
 		return { ok: false, error: 'Display name must be between 1 and 40 characters.' };
 	}
+	const check = await checkText(checker, trimmed);
+	if (check === 'offensive' || check === 'contactDetails') return { ok: false, error: NAME_REFUSED[check] };
 	await db.prepare('UPDATE users SET display_name = ? WHERE id = ?').bind(trimmed, userId).run();
 	return { ok: true };
 }
