@@ -94,7 +94,7 @@ export default function Home() {
           initialCentre={initialCentre}
         />
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-2 p-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {signedIn ? (
             <Button
               size="xl"
@@ -114,6 +114,17 @@ export default function Home() {
               Sign in to add a bench
             </Button>
           )}
+          <nav
+            aria-label="Legal"
+            className="pointer-events-auto flex gap-3 rounded-full bg-background/80 px-3 py-0.5 text-muted-foreground text-xs backdrop-blur"
+          >
+            <Link to="/privacy" className="py-1 hover:underline">
+              Privacy
+            </Link>
+            <Link to="/terms" className="py-1 hover:underline">
+              Terms
+            </Link>
+          </nav>
         </div>
       </div>
 
