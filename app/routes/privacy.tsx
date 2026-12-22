@@ -18,8 +18,9 @@ export default function Privacy() {
         <p>
           To contact us about your data, or to make a complaint, use our{" "}
           <Link to="/contact">private contact form</Link>. Only we can read what
-          you send, and we reply by email within one month. You do not need an
-          account. Bug reports and ideas are welcome as public issues on{" "}
+          you send. We reply by email within one month, and acknowledge a
+          complaint about how we handle your data within 30 days. You do not
+          need an account. Bug reports and ideas are welcome as public issues on{" "}
           <a href={CONTACT_URL}>the GeoBenching GitHub project</a>.
         </p>
       </Section>
@@ -64,11 +65,15 @@ export default function Privacy() {
             <strong>Technical logs.</strong> Like any website, our hosting
             provider processes your IP address and browser details to serve and
             secure each request. These request logs are kept for a short period.
+            The contact form also uses your IP address, without storing it, to
+            limit how many messages one sender can send in a minute.
           </li>
           <li>
             <strong>Messages you send us.</strong> If you use the contact form:
             what it is about, your message, the email address you give for our
-            reply, and your account if you are signed in.
+            reply, and your account if you are signed in. We reply from our own
+            email account, so our email provider also handles your address and
+            our correspondence.
           </li>
         </ul>
       </Section>
@@ -172,6 +177,11 @@ export default function Privacy() {
             account under its own privacy policy.
           </li>
           <li>
+            <strong>Our email provider</strong> carries our replies to contact
+            messages and stores that correspondence. It may store email outside
+            the UK, under the safeguards in its own terms.
+          </li>
+          <li>
             <strong>Cloudflare</strong> hosts the app, its database and photo
             storage, provides the automated photo check, and keeps request logs.
             Cloudflare is based in the United States and may process data there.
@@ -206,8 +216,8 @@ export default function Privacy() {
             account is deleted.
           </li>
           <li>
-            Reports: until a moderator has dealt with the bench, or the bench or
-            your account is deleted.
+            Reports: until a moderator approves the bench, or the bench or your
+            account is deleted.
           </li>
           <li>
             Sign-in: a session can be used for 30 days, or until you sign out.
@@ -216,9 +226,12 @@ export default function Privacy() {
           </li>
           <li>Upload counts: see above.</li>
           <li>
-            Contact messages: until we have dealt with them, and never more than
-            a year. Deleting your account does not delete a message you sent, so
-            that we can still answer it.
+            Contact messages: until we have dealt with them. Messages more than
+            a year old are deleted automatically the next time anyone sends a
+            message or a moderator opens the review queue. Deleting your account
+            does not delete a message you sent, so that we can still answer it.
+            Our email correspondence with you is deleted within a year of your
+            request being closed.
           </li>
           <li>
             Our database keeps restore points for up to 30 days, so deleted
@@ -293,7 +306,9 @@ export default function Privacy() {
         </ul>
         <p>
           You cannot withdraw a missing flag or a report yourself. For that, or
-          for anything else, contact us and we will reply within one month.
+          for anything else, contact us and we will reply within one month. We
+          acknowledge a complaint about how we handle your data within 30 days,
+          and tell you the outcome without undue delay.
         </p>
         <p>
           If you are unhappy with how we handle your data, you can complain to

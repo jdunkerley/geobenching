@@ -63,7 +63,7 @@ export function meta() {
 export async function loader({ context }: Route.LoaderArgs) {
   requireAdmin(context);
   const db = bindings().DB;
-  const [queue, heldPhotos, flagged, queuedVisitPhotos, messages] =
+  const [queue, heldPhotos, flagged, queuedVisitPhotos, inbox] =
     await Promise.all([
       listQueue(db),
       listHeldVisitPhotos(db),
@@ -71,7 +71,14 @@ export async function loader({ context }: Route.LoaderArgs) {
       listPublishedVisitPhotosOfQueuedBenches(db),
       listMessages(db),
     ]);
-  return { queue, heldPhotos, flagged, queuedVisitPhotos, messages };
+  return {
+    queue,
+    heldPhotos,
+    flagged,
+    queuedVisitPhotos,
+    messages: inbox.messages,
+    messageTotal: inbox.total,
+  };
 }
 
 /** Returned when what the admin saw has changed since the page loaded. */
@@ -525,15 +532,15 @@ function MessageCard({ item }: { item: ContactMessage }) {
         </p>
         <p className="text-muted-foreground">
           Received {received}
-          {item.accountName
-            ? `, from the account "${item.accountName}"`
-            : ", not signed in"}
+          {item.accountId
+            ? `, linked to account ${item.accountId} (now called "${item.accountName}")`
+            : ", no linked account"}
         </p>
         <p className="wrap-break-word whitespace-pre-wrap">{item.message}</p>
         <p>
           Reply to{" "}
           <a
-            href={`mailto:${item.replyTo}?subject=${encodeURIComponent("Your message to GeoBenching")}`}
+            href={`mailto:${encodeURIComponent(item.replyTo)}?subject=${encodeURIComponent("Your message to GeoBenching")}`}
             className="font-medium text-primary underline underline-offset-2 [overflow-wrap:anywhere]"
           >
             {item.replyTo}
@@ -565,10 +572,16 @@ function MessageCard({ item }: { item: ContactMessage }) {
 }
 
 export default function Admin({ loaderData }: Route.ComponentProps) {
-  const { queue, heldPhotos, flagged, queuedVisitPhotos, messages } =
-    loaderData;
+  const {
+    queue,
+    heldPhotos,
+    flagged,
+    queuedVisitPhotos,
+    messages,
+    messageTotal,
+  } = loaderData;
   const total =
-    queue.length + heldPhotos.length + flagged.length + messages.length;
+    queue.length + heldPhotos.length + flagged.length + messageTotal;
   const [markedGone, setMarkedGone] = useState<string | null>(null);
   // A successful "Mark as gone" removes the card on revalidation. Using the same fetcher key here keeps that
   // fetcher, and its response, after the card unmounts. Only the action's confirmed goneBenchId shows the link:
@@ -633,6 +646,12 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
             onMarkGone={setMarkedGone}
           />
         ))}
+        {messageTotal > messages.length && (
+          <p className="text-muted-foreground text-sm">
+            Showing the oldest {messages.length} of {messageTotal} messages.
+            Delete answered ones to see the rest.
+          </p>
+        )}
         {messages.map((item) => (
           <MessageCard key={item.id} item={item} />
         ))}

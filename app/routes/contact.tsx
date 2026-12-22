@@ -1,6 +1,7 @@
 import { Form, Link, useActionData, useNavigation } from "react-router";
 import { type SendResult, sendMessage } from "~/.server/contact";
 import { bindings, currentUser, requireSameOrigin } from "~/.server/guard";
+import { readFormCapped } from "~/.server/http";
 import { AppHeader } from "~/components/app-header";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -9,6 +10,7 @@ import { Input } from "~/components/ui/input";
 import { Radio, RadioGroup } from "~/components/ui/radio-group";
 import { Textarea } from "~/components/ui/textarea";
 import { CONTACT_LIMITS as LIMITS } from "~/lib/contact";
+import { useUser } from "~/lib/session";
 import type { Route } from "./+types/contact";
 
 export function meta() {
@@ -17,17 +19,40 @@ export function meta() {
 
 const FEEDBACK: Record<Exclude<SendResult, "sent">, string> = {
   invalid_topic: "Choose what your message is about.",
-  invalid_reply_to: "Enter an email address we can reply to.",
+  invalid_reply_to:
+    "Enter a plain email address we can reply to, like name@example.com.",
   invalid_message: `Write a message of up to ${LIMITS.message} characters.`,
-  busy: "We are receiving a lot of messages right now. Please try again tomorrow.",
+  busy: "The form is receiving an unusual number of messages. Please try again later. If you still cannot reach us, you can complain to the Information Commissioner's Office at ico.org.uk.",
 };
+
+/** The form is a few kilobytes at most; refuse anything far larger before reading it. */
+const MAX_FORM_BYTES = 32_000;
+/** A field people never see. Its name means nothing, so password managers and autofill leave it alone. */
+const TRAP_FIELD = "contact_ref_x7";
 
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
-  const form = await request.formData();
-  // A field people never see: a bot that fills it in is told the message was sent, and nothing is stored.
-  if (form.get("website")) return { ok: true as const };
-  const result = await sendMessage(bindings().DB, {
+  const env = bindings();
+  // Each sender (by IP address, which is not stored) gets a few sends a minute, so one script cannot use up the
+  // daily backstop for everyone.
+  const sender = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  if (!(await env.CONTACT_LIMITER.limit({ key: sender })).success) {
+    return {
+      ok: false as const,
+      error:
+        "You have sent several messages just now. Please wait a minute and try again.",
+    };
+  }
+  const form = await readFormCapped(request, MAX_FORM_BYTES);
+  if (form instanceof Response) {
+    return {
+      ok: false as const,
+      error: "Your message could not be read. Please try again.",
+    };
+  }
+  // A bot that fills in the trap field is told the message was sent, and nothing is stored.
+  if (form.get(TRAP_FIELD)) return { ok: true as const };
+  const result = await sendMessage(env.DB, {
     topic: form.get("topic"),
     replyTo: form.get("replyTo"),
     message: form.get("message"),
@@ -47,6 +72,7 @@ const TOPIC_LABELS = [
 export default function Contact() {
   const result = useActionData<typeof action>();
   const sending = useNavigation().state === "submitting";
+  const user = useUser();
 
   return (
     <div className="min-h-dvh">
@@ -58,7 +84,8 @@ export default function Contact() {
               Thank you, your message has been sent.
             </p>
             <p className="text-muted-foreground">
-              Only we can read it. We will reply by email, within one month.
+              Only we can read it. We will reply by email, within one month, and
+              acknowledge a complaint about how we handle data within 30 days.
             </p>
             <p>
               <Link
@@ -74,7 +101,8 @@ export default function Contact() {
             <p className="text-muted-foreground">
               Use this form for privacy requests, complaints or anything else.
               Only we can read what you send. We reply by email within one
-              month. See the{" "}
+              month, and acknowledge a complaint about how we handle data within
+              30 days. See the{" "}
               <Link
                 to="/privacy"
                 className="font-medium text-primary underline underline-offset-2"
@@ -116,8 +144,10 @@ export default function Contact() {
                   required
                 />
                 <FieldDescription>
-                  If it is about your account, say your display name. We will
-                  never ask for your password.
+                  {user
+                    ? "You are signed in, so this message is linked to your account. "
+                    : "If it is about your account, sign in first so we can link your message to it. "}
+                  We will never ask for your password.
                 </FieldDescription>
               </Field>
               <div
@@ -128,9 +158,12 @@ export default function Contact() {
                   Leave this empty
                   <input
                     type="text"
-                    name="website"
+                    name={TRAP_FIELD}
                     tabIndex={-1}
                     autoComplete="off"
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-form-type="other"
                   />
                 </label>
               </div>
