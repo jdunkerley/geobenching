@@ -66,14 +66,25 @@ const LINK =
  * left to the AI.
  */
 const PHONE = /(?:\(\s*)?(?:\+[\s()]*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
-/** Dates and years, as on memorial plaques ("1914-1918 1939-1945", "12.03.1923"), so they never read as a phone number. */
-const DATES = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b|\b(?:1[5-9]|20)\d\d\s?[-–]\s?(?:1[5-9]|20)\d\d\b/g;
+/**
+ * Numbers that are not phone numbers, removed before the phone test: plaque dates ("12.03.1923", a pair like
+ * "04.06.32-08.07.19") and year ranges ("1914-1918"), and Ordnance Survey grid references ("SU 01234 56789").
+ */
+const NOT_PHONES = new RegExp(
+	[
+		/\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b/.source,
+		/\b\d{1,2}([./-])\d{1,2}\1\d{2}\s*[-–]?\s*\d{1,2}\1\d{1,2}\1\d{2}\b/.source,
+		/\b(?:1[5-9]|20)\d\d\s?[-–]\s?(?:1[5-9]|20)\d\d\b/.source,
+		/\b[A-Z]{2}\s?\d{3,5}\s?\d{3,5}\b/.source
+	].join('|'),
+	'g'
+);
 
 /** Which fixed rule the text breaks, if any. */
 export function breaksTextRules(text: string): 'offensive' | 'contactDetails' | null {
 	// Invisible formatting characters (zero-width spaces and joiners) could otherwise split a word in two.
 	const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
-	if (EMAIL.test(plain) || LINK.test(plain) || PHONE.test(plain.replace(DATES, '|'))) return 'contactDetails';
+	if (EMAIL.test(plain) || LINK.test(plain) || PHONE.test(plain.replace(NOT_PHONES, '|'))) return 'contactDetails';
 	const words = plain
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
