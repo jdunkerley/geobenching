@@ -120,32 +120,39 @@ export async function listMessages(
 	now: number = Date.now(),
 	requestedPage = 0
 ): Promise<{ messages: ContactMessage[]; total: number; page: number; pages: number }> {
-	const [, , count] = await db.batch<{ total: number }>([
+	// A page past the end (its last message was just deleted, or a hand-typed URL) shows the last page instead. The
+	// clamp is done in SQL, in the same batch as the count, so the page and the count always agree even if another
+	// admin deletes a message at the same moment. The cap on `wanted` only keeps the bound value a small integer.
+	const wanted = Number.isFinite(requestedPage) ? Math.min(Math.max(0, Math.floor(requestedPage)), 1_000_000) : 0;
+	// D1 binds numbers as REAL, so the page size is written in and the wanted page cast, to keep the division integral.
+	const lastPage = `MAX(0, ((SELECT COUNT(*) FROM contact_messages) - 1) / ${LIST_LIMIT})`;
+	const pageExpr = `MIN(CAST(?1 AS INTEGER), ${lastPage})`;
+	const [, , count, list] = await db.batch<{
+		total: number;
+		page: number;
+		id: string;
+		topic: Topic;
+		reply_to: string;
+		message: string;
+		created_at: number;
+		user_id: string | null;
+		display_name: string | null;
+	}>([
 		prune(db, now),
 		pruneSends(db, now),
-		db.prepare('SELECT COUNT(*) AS total FROM contact_messages')
+		db.prepare(`SELECT COUNT(*) AS total, ${pageExpr} AS page FROM contact_messages`).bind(wanted),
+		db
+			.prepare(
+				`SELECT m.id, m.topic, m.reply_to, m.message, m.created_at, u.id AS user_id, u.display_name
+				 FROM contact_messages m LEFT JOIN users u ON u.id = m.user_id
+				 ORDER BY CASE m.topic WHEN 'complaint' THEN 0 WHEN 'privacy' THEN 1 ELSE 2 END, m.created_at, m.id
+				 LIMIT ${LIST_LIMIT} OFFSET ${pageExpr} * ${LIST_LIMIT}`
+			)
+			.bind(wanted)
 	]);
 	const total = count.results[0]?.total ?? 0;
+	const page = count.results[0]?.page ?? 0;
 	const pages = Math.max(1, Math.ceil(total / LIST_LIMIT));
-	// A page past the end (its last message was just deleted, or a hand-typed URL) shows the last page instead.
-	const page = Number.isFinite(requestedPage) ? Math.min(Math.max(0, Math.floor(requestedPage)), pages - 1) : 0;
-	const list = await db
-		.prepare(
-			`SELECT m.id, m.topic, m.reply_to, m.message, m.created_at, u.id AS user_id, u.display_name
-			 FROM contact_messages m LEFT JOIN users u ON u.id = m.user_id
-			 ORDER BY CASE m.topic WHEN 'complaint' THEN 0 WHEN 'privacy' THEN 1 ELSE 2 END, m.created_at, m.id
-			 LIMIT ?1 OFFSET ?2`
-		)
-		.bind(LIST_LIMIT, page * LIST_LIMIT)
-		.all<{
-			id: string;
-			topic: Topic;
-			reply_to: string;
-			message: string;
-			created_at: number;
-			user_id: string | null;
-			display_name: string | null;
-		}>();
 	return {
 		page,
 		pages,
