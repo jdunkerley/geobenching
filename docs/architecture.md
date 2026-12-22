@@ -94,7 +94,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 | `/me` | signed in (suspended users too) | Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account |
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban; contact messages (reply by email, then delete) |
 | `/privacy`, `/terms` | public | Privacy policy and terms of use (static pages, linked under the button on the map; signed out, the link says signing in accepts the terms); written for UK GDPR |
-| `/contact` | public | Private contact form for privacy requests, complaints and anything else; messages are stored in `contact_messages`, shown and deleted on `/admin`, pruned after a year; 3 attempts a minute per account, or per IP when signed out (rate limiting binding), 10 a day per account, 500 a day across anonymous senders |
+| `/contact` | public | Private contact form for privacy requests, complaints and anything else; messages are stored in `contact_messages`, shown and deleted on `/admin`, pruned after a year; 3 attempts a minute per account, or per IP when signed out (rate limiting binding), 10 a day per Google account and 500 a day across anonymous senders, counted from `contact_sends`; the inbox pages 50 at a time |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
 | `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000, with visit count, last visit month and the missing flag |
@@ -162,9 +162,13 @@ erDiagram
                      text message
                      text user_id FK
                      int created_at }
+  contact_sends { text id PK
+                  text sender_key
+                  int created_at }
 ```
 
 - Deleting a user removes their sessions, benches, reports, visits and missing reports; deleting a bench removes its reports, visits and missing reports (`ON DELETE CASCADE`).
+- `contact_sends` logs one row per contact message sent, keyed by subject key or `anonymous`, and is pruned after 24 hours (on each send and each `/admin` load). The contact caps count it rather than the inbox, so deleting a message, or deleting and recreating an account, frees no quota.
 - `uploads` and `banned_subjects` deliberately have no link to `users`. They are keyed by a one-way hash of the Google account id so that the upload limit survives deleting a bench or an account, and a ban survives deleting the account. Upload rows are pruned after 24 hours.
 - No email address from Google or profile picture is stored. The only email addresses held are the reply addresses people type into the contact form.
 - `contact_messages.user_id` is set to NULL when the sender deletes their account (`ON DELETE SET NULL`), so a request can still be answered. Messages are deleted by an admin once dealt with, and any older than a year are pruned on the next send or when `/admin` loads.

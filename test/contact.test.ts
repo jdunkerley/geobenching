@@ -185,4 +185,48 @@ describe('contact messages', () => {
 		expect(await deleteMessage(env.DB, row.id)).toBe(false);
 		expect(await stored(replyTo)).toBe(0);
 	});
+
+	it('counts sends, so deleting messages from the inbox does not free any quota', async () => {
+		const now = nextEra();
+		const user = await makeUser();
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `inbox-${now}@example.com`, userId: user.id }, now + i);
+		}
+		const { messages } = await listMessages(env.DB, now + ACCOUNT_DAILY_CAP);
+		for (const message of messages) await deleteMessage(env.DB, message.id);
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `inbox-again-${now}@example.com`, userId: user.id }, now + 100)).toBe('busy');
+	});
+
+	it('keeps counting against a Google account after it is deleted and created again', async () => {
+		const now = nextEra();
+		const first = await makeUser();
+		const googleSub = `sub-${first.id}`;
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `cycle-${now}@example.com`, userId: first.id }, now + i);
+		}
+		await deleteAccount(env.DB, env.PHOTOS, first.id);
+		// The same Google account signs up again and gets a new users.id.
+		const againId = crypto.randomUUID();
+		await env.DB.prepare('INSERT INTO users (id, google_sub, display_name, role, banned, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+			.bind(againId, googleSub, 'Again', 'user', now)
+			.run();
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `cycle-again-${now}@example.com`, userId: againId }, now + 100)).toBe('busy');
+		// Its deleted account's messages did not move into the anonymous count either.
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `cycle-anon-${now}@example.com` }, now + 100)).toBe('sent');
+	});
+
+	it('pages through messages beyond the first LIST_LIMIT', async () => {
+		const now = nextEra();
+		for (let i = 0; i < LIST_LIMIT + 3; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `pg-${i}-${now}@example.com` }, now + i);
+		}
+		const first = await listMessages(env.DB, now + 100, 0);
+		const second = await listMessages(env.DB, now + 100, 1);
+		expect(first.messages).toHaveLength(LIST_LIMIT);
+		expect(second.messages.map((m) => m.replyTo)).toEqual(
+			[LIST_LIMIT, LIST_LIMIT + 1, LIST_LIMIT + 2].map((i) => `pg-${i}-${now}@example.com`)
+		);
+		expect(second.total).toBe(LIST_LIMIT + 3);
+		expect((await listMessages(env.DB, now + 100, 5)).messages).toHaveLength(0);
+	});
 });

@@ -15,6 +15,7 @@ import { Link, useFetcher } from "react-router";
 import {
   type ContactMessage,
   deleteMessage,
+  LIST_LIMIT,
   listMessages,
 } from "~/.server/contact";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
@@ -60,16 +61,19 @@ export function meta() {
   return [{ title: "Review queue · GeoBenching" }];
 }
 
-export async function loader({ context }: Route.LoaderArgs) {
+export async function loader({ request, context }: Route.LoaderArgs) {
   requireAdmin(context);
   const db = bindings().DB;
+  const requested = Number(new URL(request.url).searchParams.get("messages"));
+  const messagePage =
+    Number.isInteger(requested) && requested > 0 ? requested - 1 : 0;
   const [queue, heldPhotos, flagged, queuedVisitPhotos, inbox] =
     await Promise.all([
       listQueue(db),
       listHeldVisitPhotos(db),
       listFlaggedBenches(db),
       listPublishedVisitPhotosOfQueuedBenches(db),
-      listMessages(db),
+      listMessages(db, Date.now(), messagePage),
     ]);
   return {
     queue,
@@ -78,6 +82,8 @@ export async function loader({ context }: Route.LoaderArgs) {
     queuedVisitPhotos,
     messages: inbox.messages,
     messageTotal: inbox.total,
+    messagePage,
+    messagePages: Math.max(1, Math.ceil(inbox.total / LIST_LIMIT)),
   };
 }
 
@@ -588,6 +594,8 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
     queuedVisitPhotos,
     messages,
     messageTotal,
+    messagePage,
+    messagePages,
   } = loaderData;
   const total =
     queue.length + heldPhotos.length + flagged.length + messageTotal;
@@ -655,15 +663,40 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
             onMarkGone={setMarkedGone}
           />
         ))}
-        {messageTotal > messages.length && (
+        {messagePages > 1 && (
           <p className="text-muted-foreground text-sm">
-            Showing {messages.length} of {messageTotal} messages, complaints and
-            privacy requests first. Delete answered ones to see the rest.
+            Messages page {messagePage + 1} of {messagePages} ({messageTotal} in
+            all), complaints and privacy requests first.
           </p>
         )}
         {messages.map((item) => (
           <MessageCard key={item.id} item={item} />
         ))}
+        {messagePages > 1 && (
+          <nav
+            aria-label="Message pages"
+            className="flex justify-between gap-2"
+          >
+            {messagePage > 0 ? (
+              <Button
+                variant="outline"
+                render={<Link to={`?messages=${messagePage}`} />}
+              >
+                Previous messages
+              </Button>
+            ) : (
+              <span />
+            )}
+            {messagePage + 1 < messagePages && (
+              <Button
+                variant="outline"
+                render={<Link to={`?messages=${messagePage + 2}`} />}
+              >
+                Next messages
+              </Button>
+            )}
+          </nav>
+        )}
       </main>
     </div>
   );
