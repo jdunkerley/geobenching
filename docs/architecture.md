@@ -78,6 +78,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads in `visit-upload.ts`), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
+| `my-visits.ts` | The /me Visited rows: never sends the photo key or note of a bench the user may not view |
 | `access.ts` | Who may see a photo (bench photos, then visit photos), and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
 | `lifecycle.ts` | Remove a bench, approve, reject, ban, delete account; remove a visit; approve, reject and remove visit photos; ban a visitor. Every deletion lists the visit photos it makes unreachable in the same transaction and deletes them afterwards |
@@ -90,7 +91,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 |---|---|---|
 | `/` | public | Full-screen map of published benches (grey and faded when reported missing); `?bench=<id>` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and the list of visits; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo |
 | `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
-| `/me` | signed in (suspended users too) | Display name, own benches with status, delete bench, delete account |
+| `/me` | signed in (suspended users too) | Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account |
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
@@ -276,7 +277,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 ## Testing
 
-- `npm test` runs 263 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- `npm test` runs 266 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
 - Page route modules have no automated tests of their own; they only parse input and call the tested server modules. The bench API resource routes hand the request to `bench-api.ts`, whose tests send real requests, including cross-site, signed-out, suspended and unsupported-method ones.
 
@@ -290,6 +291,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
 - Notes and display names are not moderated automatically.
 - Local `npm run dev` needs `npx wrangler login`, because the Workers AI binding only exists remotely.
+- Visits are on the honour system: nothing checks that the visitor was there, and anyone signed in can flag a bench missing or clear the flags by visiting.
 
 ## Protecting data
 

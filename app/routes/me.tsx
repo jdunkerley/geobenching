@@ -1,22 +1,20 @@
-import { CameraIcon, ImageOffIcon, Trash2Icon } from "lucide-react";
+import {
+  CameraIcon,
+  ImageOffIcon,
+  MapPinIcon,
+  MapPinOffIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { data, Link, redirect, useFetcher, useSubmit } from "react-router";
 import { clear, sessionCookie } from "~/.server/auth/cookies";
 import { setDisplayName } from "~/.server/auth/users";
 import { getBench, listByUser } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireSignedIn } from "~/.server/guard";
-import { deleteAccount, removeBench } from "~/.server/lifecycle";
+import { deleteAccount, removeBench, removeVisit } from "~/.server/lifecycle";
+import { listMyVisits } from "~/.server/my-visits";
 import { AppHeader } from "~/components/app-header";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "~/components/ui/alert-dialog";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -37,6 +35,8 @@ import {
 } from "~/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "~/components/ui/tabs";
+import { formatMonth } from "~/lib/format";
 import type { Route } from "./+types/me";
 
 export function meta() {
@@ -45,7 +45,11 @@ export function meta() {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const user = requireSignedIn(context);
-  const benches = await listByUser(bindings().DB, user.id);
+  const db = bindings().DB;
+  const [benches, visits] = await Promise.all([
+    listByUser(db, user.id),
+    listMyVisits(db, user),
+  ]);
   return {
     displayName: user.displayName,
     banned: user.banned,
@@ -58,6 +62,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       photoKey: b.status === "rejected" ? null : b.photoKey,
       added: new Date(b.createdAt).toISOString().slice(0, 10),
     })),
+    visits,
   };
 }
 
@@ -96,6 +101,14 @@ export async function action({ request, context }: Route.ActionArgs) {
       }
       return { deleted: true };
     }
+    case "removeVisit": {
+      // Allowed for suspended users and for any bench status, like deleting the account.
+      const id = form.get("benchId");
+      if (typeof id !== "string" || !id)
+        return data({ error: "Visit not found." }, { status: 400 });
+      await removeVisit(env.DB, env.PHOTOS, id, user.id);
+      return { removed: true };
+    }
     case "deleteAccount":
       await deleteAccount(env.DB, env.PHOTOS, user.id);
       return redirect("/", {
@@ -110,56 +123,24 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 type Bench = Route.ComponentProps["loaderData"]["benches"][number];
+type Visit = Route.ComponentProps["loaderData"]["visits"][number];
+type Variant = "success" | "warning" | "error" | "secondary";
 
-const STATUS: Record<
-  Bench["status"],
-  {
-    label: string;
-    variant: "success" | "warning" | "error" | "secondary";
-  }
-> = {
+const STATUS: Record<Bench["status"], { label: string; variant: Variant }> = {
   published: { label: "On the map", variant: "success" },
   pending: { label: "Waiting for review", variant: "warning" },
   rejected: { label: "Not accepted", variant: "error" },
   gone: { label: "No longer there", variant: "secondary" },
 };
 
-function ConfirmDelete({
-  trigger,
-  title,
-  description,
-  action,
-  onConfirm,
-}: {
-  trigger: React.ReactElement;
-  title: string;
-  description: string;
-  action: string;
-  onConfirm: () => void;
-}) {
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger render={trigger} />
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="ghost" />}>
-            Cancel
-          </AlertDialogClose>
-          <AlertDialogClose
-            render={<Button variant="destructive" />}
-            onClick={onConfirm}
-          >
-            {action}
-          </AlertDialogClose>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
-  );
-}
+const PHOTO_STATUS: Record<
+  NonNullable<Visit["photoStatus"]>,
+  { label: string; variant: Variant }
+> = {
+  published: { label: "Photo published", variant: "success" },
+  pending: { label: "Photo waiting for review", variant: "warning" },
+  rejected: { label: "Photo not accepted", variant: "error" },
+};
 
 function BenchRow({ bench }: { bench: Bench }) {
   const fetcher = useFetcher();
@@ -194,7 +175,7 @@ function BenchRow({ bench }: { bench: Bench }) {
           <p className="text-destructive-foreground text-sm">{failure}</p>
         )}
       </div>
-      <ConfirmDelete
+      <ConfirmDialog
         trigger={
           <Button
             aria-label="Delete bench"
@@ -206,7 +187,7 @@ function BenchRow({ bench }: { bench: Bench }) {
           </Button>
         }
         title="Delete this bench?"
-        description="The bench and its photo will be removed from the map. This cannot be undone."
+        description="The bench, its photo and the photos of everyone who visited it will be removed. This cannot be undone."
         action="Delete bench"
         onConfirm={() =>
           fetcher.submit(
@@ -219,8 +200,74 @@ function BenchRow({ bench }: { bench: Bench }) {
   );
 }
 
+function VisitRow({ visit }: { visit: Visit }) {
+  const fetcher = useFetcher();
+  const photo = visit.photoStatus ? PHOTO_STATUS[visit.photoStatus] : null;
+  const failure = (fetcher.data as { error?: string } | undefined)?.error;
+  return (
+    <li className="flex gap-3 py-4">
+      {visit.benchPhotoKey ? (
+        <img
+          src={`/photos/${visit.benchPhotoKey}/thumb`}
+          alt=""
+          className="size-20 shrink-0 rounded-xl bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex size-20 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <MapPinOffIcon className="size-5" />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          {visit.benchStatus === "gone" && (
+            <Badge variant="secondary">No longer there</Badge>
+          )}
+          {photo && <Badge variant={photo.variant}>{photo.label}</Badge>}
+          <span className="text-muted-foreground text-xs">
+            Visited {formatMonth(visit.month)}
+          </span>
+        </div>
+        <p className="truncate font-medium text-sm">
+          {visit.benchPhotoKey
+            ? (visit.note ?? "No note")
+            : "No longer on the map"}
+        </p>
+        {visit.photoStatus !== "published" && visit.moderationReason && (
+          <p className="text-muted-foreground text-sm">
+            {visit.moderationReason}
+          </p>
+        )}
+        {failure && (
+          <p className="text-destructive-foreground text-sm">{failure}</p>
+        )}
+      </div>
+      <ConfirmDialog
+        trigger={
+          <Button
+            aria-label="Remove visit"
+            size="icon"
+            variant="ghost"
+            disabled={fetcher.state !== "idle"}
+          >
+            <Trash2Icon />
+          </Button>
+        }
+        title="Remove this visit?"
+        description="Your visit and its photo will be removed. This cannot be undone."
+        action="Remove visit"
+        onConfirm={() =>
+          fetcher.submit(
+            { intent: "removeVisit", benchId: visit.benchId },
+            { method: "post" },
+          )
+        }
+      />
+    </li>
+  );
+}
+
 export default function Me({ loaderData }: Route.ComponentProps) {
-  const { displayName, banned, welcome, benches } = loaderData;
+  const { displayName, banned, welcome, benches, visits } = loaderData;
   const rename = useFetcher();
   const submit = useSubmit();
   const renamed = rename.data as
@@ -236,14 +283,16 @@ export default function Me({ loaderData }: Route.ComponentProps) {
           <Alert variant="info">
             <AlertDescription>
               Welcome to GeoBenching. Your display name is shown publicly next
-              to your benches. Change it below if you would like.
+              to your benches and your visits. Change it below if you would
+              like.
             </AlertDescription>
           </Alert>
         )}
         {banned && (
           <Alert variant="error">
             <AlertDescription>
-              This account has been suspended. You can still delete it below.
+              This account has been suspended. You can still remove your visits
+              and delete your account below.
             </AlertDescription>
           </Alert>
         )}
@@ -252,7 +301,8 @@ export default function Me({ loaderData }: Route.ComponentProps) {
           <CardHeader>
             <CardTitle>Display name</CardTitle>
             <CardDescription>
-              Shown publicly next to the benches you add.
+              Shown publicly next to the benches you add and the benches you
+              visit.
             </CardDescription>
           </CardHeader>
           <CardPanel>
@@ -282,59 +332,96 @@ export default function Me({ loaderData }: Route.ComponentProps) {
           </CardPanel>
         </Card>
 
-        <section>
-          <div className="flex items-center justify-between">
-            <h2 className="font-heading font-semibold text-lg">
-              Benches{" "}
-              <span className="font-normal text-muted-foreground">
-                {benches.length}
-              </span>
-            </h2>
+        <Tabs defaultValue="added">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <TabsList aria-label="Bench history">
+              <TabsTab value="added">
+                Added{" "}
+                <span className="text-muted-foreground">{benches.length}</span>
+              </TabsTab>
+              <TabsTab value="visited">
+                Visited{" "}
+                <span className="text-muted-foreground">{visits.length}</span>
+              </TabsTab>
+            </TabsList>
             <Button size="sm" render={<Link to="/add" />}>
               <CameraIcon />
               Add a bench
             </Button>
           </div>
-          {benches.length === 0 ? (
-            <Empty className="py-12">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <CameraIcon />
-                </EmptyMedia>
-                <EmptyTitle>No benches yet</EmptyTitle>
-                <EmptyDescription>
-                  Find a good one and add it to the map.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button render={<Link to="/add" />}>
-                  Add your first bench
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <ul className="divide-y">
-              {benches.map((bench) => (
-                <BenchRow key={bench.id} bench={bench} />
-              ))}
-            </ul>
-          )}
-        </section>
+          <TabsPanel
+            value="added"
+            className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-transparent focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            {benches.length === 0 ? (
+              <Empty className="py-12">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <CameraIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No benches yet</EmptyTitle>
+                  <EmptyDescription>
+                    Find a good one and add it to the map.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button render={<Link to="/add" />}>
+                    Add your first bench
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <ul className="divide-y">
+                {benches.map((bench) => (
+                  <BenchRow key={bench.id} bench={bench} />
+                ))}
+              </ul>
+            )}
+          </TabsPanel>
+          <TabsPanel
+            value="visited"
+            className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-transparent focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            {visits.length === 0 ? (
+              <Empty className="py-12">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <MapPinIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No visits yet</EmptyTitle>
+                  <EmptyDescription>
+                    Open a bench on the map and tap "I've been here".
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button render={<Link to="/" />}>Open the map</Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <ul className="divide-y">
+                {visits.map((visit) => (
+                  <VisitRow key={visit.benchId} visit={visit} />
+                ))}
+              </ul>
+            )}
+          </TabsPanel>
+        </Tabs>
 
         <Card>
           <CardHeader>
             <CardTitle>Delete account</CardTitle>
             <CardDescription>
-              Removes your account, all your benches and all your photos.
+              Removes your account, all your benches, all your visits and all
+              your photos.
             </CardDescription>
           </CardHeader>
           <CardFooter>
-            <ConfirmDelete
+            <ConfirmDialog
               trigger={
                 <Button variant="destructive-outline">Delete my account</Button>
               }
               title="Delete your account?"
-              description="Your account, all your benches and all your photos will be deleted. This cannot be undone."
+              description="Your account, all your benches, all your visits and all your photos will be deleted. This cannot be undone."
               action="Delete account"
               onConfirm={() =>
                 submit({ intent: "deleteAccount" }, { method: "post" })

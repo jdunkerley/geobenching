@@ -128,6 +128,7 @@ Spec: `superpowers/specs/2026-12-21-bench-visits-design.md`. Plan: `superpowers/
 | 78 | A ban reads the keys of the user's bench photos and visit photos in the same batch that suspends the account and deletes the visits, then deletes both sets of objects, each failure logged and ignored | The bench photo keys were read in a separate query after the batch; if it failed, the visit photo objects whose keys were already known were never deleted | None |
 | 79 | The new resource routes delegate the whole request to framework-free handlers in `bench-api.ts`; the request checks live in `http.ts`, which `guard.ts` now uses too | The tests cannot load React Router, so this is how route guards (origin, sign-in, suspension, methods, body cap) get tested | Two layers where v1 routes had one |
 | 80 | The drawer lives in its own component and loads `GET /api/benches/:id` on open; actions update the marker in place through a handle on the map | The map keeps its loaded-area cache (decision 48), so without this a visit would not clear the faded marker until the view moved | A visitor's own map can briefly disagree with a fresh load for up to the area cache's minute |
+| 81 | `/me` sends the note and photo key of a visited bench only when the user may view that bench; otherwise the row says "No longer on the map" | A visit outlives the bench's publication, and a taken-down bench's note or photo must not leak through someone's visit list | None |
 
 
 ## Outstanding: needs you
