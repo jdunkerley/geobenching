@@ -1,5 +1,5 @@
 import { Form, Link, useActionData, useNavigation } from "react-router";
-import { LIMITS, type SendResult, sendMessage } from "~/.server/contact";
+import { type SendResult, sendMessage } from "~/.server/contact";
 import { bindings, currentUser, requireSameOrigin } from "~/.server/guard";
 import { AppHeader } from "~/components/app-header";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -8,6 +8,7 @@ import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Radio, RadioGroup } from "~/components/ui/radio-group";
 import { Textarea } from "~/components/ui/textarea";
+import { CONTACT_LIMITS as LIMITS } from "~/lib/contact";
 import type { Route } from "./+types/contact";
 
 export function meta() {

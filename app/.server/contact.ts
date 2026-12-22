@@ -1,7 +1,7 @@
-export const TOPICS = ['privacy', 'complaint', 'other'] as const;
-export type Topic = (typeof TOPICS)[number];
+import { CONTACT_LIMITS, TOPICS, type Topic } from '~/lib/contact';
 
-export const LIMITS = { message: 2000, replyTo: 254 } as const;
+export const LIMITS = CONTACT_LIMITS;
+export type { Topic };
 /** Messages older than this are deleted the next time anyone sends one. */
 export const RETENTION_MS = 365 * 86_400_000;
 /** The form stops accepting messages once this many arrived in the last 24 hours, to blunt a flood. */
