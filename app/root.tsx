@@ -55,7 +55,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* Proves domain ownership to Google for OAuth branding; Google rechecks it, so keep it. */}
         <meta
           name="google-site-verification"
-          content="LZEp_910CogEdk_xURhxqAmn-S18E-WqasY9v-8DNG4"
+          content="HkUiPdd1BO5jB6ut6SgBxFmZv7i95pTwZozb5PBCSsk"
         />
         <Meta />
         <Links nonce={nonce} />
