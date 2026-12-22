@@ -71,7 +71,9 @@ export default function Privacy() {
           <li>
             <strong>Messages you send us.</strong> If you use the contact form:
             what it is about, your message, the email address you give for our
-            reply, and your account if you are signed in. We reply from our own
+            reply, when you sent it, and a link to your account if you are
+            signed in. If you delete your account, the link is cleared but the
+            message stays, so we can still answer it. We reply from our own
             email account, so our email provider also handles your address and
             our correspondence.
           </li>
@@ -185,8 +187,13 @@ export default function Privacy() {
             <strong>Cloudflare</strong> hosts the app, its database and photo
             storage, provides the automated photo check, and keeps request logs.
             Cloudflare is based in the United States and may process data there.
-            Its data processing terms include the safeguards UK law requires for
-            such transfers.
+            Transfers to Cloudflare are covered by its{" "}
+            <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">
+              data processing addendum
+            </a>
+            , which uses the UK International Data Transfer Addendum to the EU
+            standard contractual clauses, and by its certification under the UK
+            Extension to the EU-US Data Privacy Framework.
           </li>
           <li>
             <strong>OpenFreeMap</strong> serves the map. Your browser fetches
@@ -221,8 +228,9 @@ export default function Privacy() {
           </li>
           <li>
             Sign-in: a session can be used for 30 days, or until you sign out.
-            The record of an expired session stays in our database until you
-            sign out or delete your account.
+            The record of an expired session is deleted if it is presented
+            again, when you sign out, or when you delete your account. Otherwise
+            it stays in our database.
           </li>
           <li>Upload counts: see above.</li>
           <li>
@@ -308,7 +316,8 @@ export default function Privacy() {
           You cannot withdraw a missing flag or a report yourself. For that, or
           for anything else, contact us and we will reply within one month. We
           acknowledge a complaint about how we handle your data within 30 days,
-          and tell you the outcome without undue delay.
+          look into it, keep you updated, and tell you the outcome without undue
+          delay.
         </p>
         <p>
           If you are unhappy with how we handle your data, you can complain to

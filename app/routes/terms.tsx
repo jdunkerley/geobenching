@@ -105,8 +105,8 @@ export default function Terms() {
           comes from other users and we cannot check it. We are not responsible
           for loss that was not reasonably foreseeable when you started using
           GeoBenching, or for loss caused by relying on what other users have
-          posted. GeoBenching is for personal use, so we are not liable for any
-          business losses.
+          posted, unless we failed to take reasonable care. GeoBenching is for
+          personal use, so we are not liable for any business losses.
         </p>
         <p>
           Nothing in these terms limits liability that cannot be limited by law,
