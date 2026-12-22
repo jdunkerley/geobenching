@@ -1,6 +1,9 @@
 import { env } from 'cloudflare:workers';
+import { vi } from 'vitest';
 import { insertBench, setBenchStatus } from '../app/.server/benches';
-import type { BenchStatus, Role, User } from '../app/.server/types';
+import { CLEAN } from '../app/.server/moderation/fake';
+import { photoObjectKey } from '../app/.server/photos';
+import type { BenchStatus, Moderator, Role, User, Verdict } from '../app/.server/types';
 
 export async function makeUser(overrides: Partial<{ role: Role; banned: boolean; displayName: string }> = {}): Promise<User> {
 	const user: User = {
@@ -77,4 +80,56 @@ export async function visitRow(benchId: string, userId: string): Promise<VisitRo
 
 export async function missingCount(benchId: string): Promise<number> {
 	return (await env.DB.prepare('SELECT COUNT(*) AS n FROM missing_reports WHERE bench_id = ?').bind(benchId).first<{ n: number }>())!.n;
+}
+
+/** Runs fn with console.error silenced, for tests that deliberately trigger a logged failure. */
+export async function quietly<T>(fn: () => Promise<T>): Promise<T> {
+	const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		return await fn();
+	} finally {
+		spy.mockRestore();
+	}
+}
+
+/** Records every R2 key written and deleted, delegating to the real bucket unless overridden. */
+export function recordingBucket(overrides: { delete?: R2Bucket['delete'] } = {}) {
+	const puts: string[] = [];
+	const deletes: string[] = [];
+	const bucket = {
+		put: (key: string, value: ArrayBuffer | ArrayBufferView, options?: R2PutOptions) => {
+			puts.push(key);
+			return env.PHOTOS.put(key, value, options);
+		},
+		delete:
+			overrides.delete ??
+			(async (keys: string | string[]) => {
+				deletes.push(...(Array.isArray(keys) ? keys : [keys]));
+				return env.PHOTOS.delete(keys);
+			})
+	} as unknown as R2Bucket;
+	return { bucket, puts, deletes };
+}
+
+/** The distinct photo keys among R2 object keys such as `<photo_key>/main.jpg`. */
+export const photoKeysOf = (objectKeys: string[]): string[] => [...new Set(objectKeys.map((key) => key.split('/')[0]))];
+
+/** A moderator that runs `during` while the first check is "in flight", then answers with `verdict`. */
+export function slowModerator(during: () => Promise<void>, verdict: Verdict = CLEAN): Moderator {
+	let ran = false;
+	return {
+		async moderate() {
+			if (!ran) {
+				ran = true;
+				await during();
+			}
+			return verdict;
+		}
+	};
+}
+
+/** How many of a photo's two R2 objects exist: 2 when stored, 0 when fully deleted. */
+export async function storedObjects(photoKey: string): Promise<number> {
+	const heads = await Promise.all([env.PHOTOS.head(photoObjectKey(photoKey, 'main')), env.PHOTOS.head(photoObjectKey(photoKey, 'thumb'))]);
+	return heads.filter((head) => head !== null).length;
 }

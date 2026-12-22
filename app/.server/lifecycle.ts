@@ -3,6 +3,7 @@ import { deletePhotos } from './photos';
 import { QUEUE_REVISION } from './reports';
 import { subjectKeyFor } from './subject';
 import type { User } from './types';
+import { deleteVisit } from './visits';
 
 /** Storage is cleaned up after the database; a failure leaves an orphaned object, never a row pointing at nothing. */
 async function tryDeletePhotos(bucket: R2Bucket, photoKey: string): Promise<void> {
@@ -20,6 +21,16 @@ export async function removeBench(db: D1Database, bucket: R2Bucket, benchId: str
 	await deleteBenchRow(db, benchId);
 	await tryDeletePhotos(bucket, bench.photoKey);
 	return true;
+}
+
+/**
+ * Removes the user's own visit to a bench, whatever the bench's status, then its photo. The key is read in the
+ * same transaction as the delete, so the objects deleted are exactly the ones the removed row referenced.
+ */
+export async function removeVisit(db: D1Database, bucket: R2Bucket, benchId: string, userId: string): Promise<boolean> {
+	const { removed, photoKey } = await deleteVisit(db, benchId, userId);
+	if (photoKey) await tryDeletePhotos(bucket, photoKey);
+	return removed;
 }
 
 const APPROVING = '__approving__';
