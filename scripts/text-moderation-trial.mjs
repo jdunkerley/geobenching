@@ -60,8 +60,8 @@ for (const [text, offensive, contactDetails] of SAMPLES) {
 			max_tokens: 50,
 			temperature: 0
 		})
-	});
-	// An HTML error page or an empty body counts as an unusable reply, like a malformed verdict.
+	}).catch((error) => ({ status: `network error: ${error}`, json: async () => null }));
+	// An HTML error page, an empty body or a network error counts as an unusable reply, like a malformed verdict.
 	const json = await res.json().catch(() => null);
 	let got = null;
 	try {

@@ -39,6 +39,9 @@ describe('breaksTextRules', () => {
 			'SU 01234 56789',
 			'OS ref SU 05000 80000',
 			'OS grid ref TQ 03821 80264',
+			'OS grid SU  01234 56789',
+			'Jean Smith\n1932-06-04\n2019-07-08',
+			'Jean\n04 06 1932\n08 07 2019',
 			'In memory of Tom (07.11.34-02.03.20)',
 			'Overlooks the harbour.Net drying racks are still there',
 			'12-03-1923 14-05-2001',
@@ -100,6 +103,9 @@ describe('breaksTextRules', () => {
 			'RING ME ON 07700 900 123',
 			'Tel: GB 020 7946 0018',
 			'Dave UK 0800 123 4567',
+			'Tel: UK 07700 900 123',
+			'020-2012-2019',
+			'+44-20-2012-2019',
 			'Call +44.20.7946.0018',
 			'BenchPics.com'
 		]) {

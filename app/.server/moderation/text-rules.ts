@@ -65,7 +65,7 @@ const LINK =
  * spaces, dashes, dots and brackets between them. Other long numbers, such as grid references ("TQ 30000 80000"), are
  * left to the AI.
  */
-const PHONE = /(?:\(\s*)?(?:\+[\s()]*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
+const PHONE = /(?:\([ \t]*)?(?:\+[ \t()]*|\b(?=0))\d(?:[ \t().-]{0,2}\d){9,}/;
 /**
  * Numbers that are not phone numbers, removed before the phone test: plaque dates ("12.03.1923", a pair like
  * "04.06.32-08.07.19") and year ranges ("1914-1918"), and Ordnance Survey grid references ("SU 01234 56789").
@@ -78,9 +78,12 @@ const NOT_PHONES = new RegExp(
 	[
 		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\1${YEAR}\\b`,
 		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\2\\d{2}\\s*[-–]?\\s*${DAY}\\2${MONTH}\\2\\d{2}\\b`,
-		`\\b${YEAR}\\s?[-–]\\s?${YEAR}\\b`,
+		// ISO dates, as some plaques and most phones write them.
+		`(?<![+\\d])\\b${YEAR}-${MONTH}-${DAY}\\b`,
+		// A year range never sits inside a longer run of digits, so "020-2012-2019" stays a phone number.
+		`(?<![+\\d][.-]?)\\b${YEAR}\\s?[-–]\\s?${YEAR}\\b(?![.-]?\\d)`,
 		// A grid reference's easting and northing have the same number of digits; a phone number's groups usually do not.
-		'\\b[A-Z]{2}\\s?(?:\\d{3}\\s?\\d{3}|\\d{4}\\s?\\d{4}|\\d{5}\\s?\\d{5})\\b'
+		'\\b[A-Z]{2}\\s{0,2}(?:\\d{3}\\s{0,2}\\d{3}|\\d{4}\\s{0,2}\\d{4}|\\d{5}\\s{0,2}\\d{5})\\b'
 	].join('|'),
 	'g'
 );
