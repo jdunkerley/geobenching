@@ -46,7 +46,7 @@ app/routes.ts               Route table
 app/routes/                 Pages and resource routes (thin: authenticate, parse, delegate)
 app/.server/                All business logic; never bundled for the browser
 app/lib/                    Browser-side helpers and small shared pure functions
-app/components/             bench-map, pin-picker, app-header, and ui/ (coss)
+app/components/             bench-map, bench-drawer, confirm-dialog, pin-picker, app-header, and ui/ (coss)
 migrations/                 D1 schema
 test/                       One test file per server module
 scripts/moderation-trial.mjs  Manual trial of the vision model
@@ -88,7 +88,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 
 | Route | Access | What it does |
 |---|---|---|
-| `/` | public | Full-screen map of published benches; drawer with photo, note, who and when; report form for signed-in users |
+| `/` | public | Full-screen map of published benches (grey and faded when reported missing); `?bench=<id>` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and the list of visits; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo |
 | `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
 | `/me` | signed in (suspended users too) | Display name, own benches with status, delete bench, delete account |
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
@@ -247,7 +247,7 @@ The visit counts whatever the verdict. A verdict for a photo that has since been
 
 ### Browsing
 
-The map asks `/api/benches` for a box somewhat larger than the screen, rounded so nearby views share a URL, and does not ask again while the view stays inside that box. Markers cluster in the browser. A newer request cancels an older one.
+The map asks `/api/benches` for a box somewhat larger than the screen, rounded so nearby views share a URL, and does not ask again while the view stays inside that box. Markers cluster in the browser. A newer request cancels an older one. Opening a bench fetches its detail, trying once more on failure; only a 404 closes the drawer. A response for a bench the user has since left is not shown, but still updates its marker. After a visit, a flag or an admin action the marker is updated in place from the response (counts, missing) or removed, without reloading the area, and the change is laid over every area response for two minutes, so a slow or cached response cannot bring back the old marker. Other people see the change on their next load; the area response is cached for a minute.
 
 ### Moderation after publishing
 
@@ -256,7 +256,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - In the queue an admin sees the main photo and the thumbnail, then approves, rejects (photos deleted) or bans the uploader (all their benches rejected).
 - Approval only works on a bench that is still `pending` and unchanged since the admin's page loaded (same reason, same reports). A stale approve cannot republish something another admin just rejected, or something that has been reported again since.
 - Rejection, like approval, only works on a bench that is still `pending` and unchanged since the admin's page loaded. A stale reject cannot overwrite a bench another admin has just approved or marked gone, or reject a bench that has since been approved and reported again, or delete its photos; it asks the admin to reload.
-- Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo on a reported bench can be removed by an admin from that bench's card. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
+- Visit photos have no reports. Held and undecided visit photos appear in the queue, where an admin approves or rejects them or bans the visitor. Any published visit photo can be removed by an admin from the bench drawer or from a reported bench's card. After "Mark as gone" the queue links to the bench (`/?bench=<id>`), whose drawer admins can still open. Each action requires the state the admin saw (pending to approve or reject, published to remove) and otherwise asks the admin to reload.
 - A bench flagged missing by two or more people appears in the queue. "Mark as gone" takes it off the map (status `gone`, photos kept); "Clear flag" deletes the flags. Both require the flags the admin saw, identified by their ids.
 - Deleting a bench deletes its visitors' photos. Deleting an account deletes the user's visit photos and the visit photos on the user's benches. A ban deletes the user's visits, visit photos and flags; other people's visits to the banned user's benches stay, hidden with the now-rejected bench. The keys of the user's bench and visit photos are read in the ban's own batch, so the objects are deleted even if the database fails afterwards.
 
@@ -276,7 +276,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 
 ## Testing
 
-- `npm test` runs 261 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
+- `npm test` runs 263 tests in the Workers runtime against local D1 and R2, including injected failures (R2 delete failing, insert failing, moderator throwing).
 - The pages were checked in a real browser during the build, using a session inserted into the local database and the fake moderator.
 - Page route modules have no automated tests of their own; they only parse input and call the tested server modules. The bench API resource routes hand the request to `bench-api.ts`, whose tests send real requests, including cross-site, signed-out, suspended and unsupported-method ones.
 

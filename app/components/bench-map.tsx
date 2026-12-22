@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type {
   GeoJSONSource,
@@ -20,10 +20,33 @@ export interface BenchSummary {
   displayName: string;
   added: string;
   photoKey: string;
+  visitCount: number;
+  lastVisited: string | null;
+  missing: boolean;
 }
+
+/** The fields of a bench that a visit, a flag or an admin action can change. */
+export type BenchCounts = Pick<
+  BenchSummary,
+  "visitCount" | "lastVisited" | "missing"
+>;
+
+export interface BenchMapHandle {
+  /** Changes one loaded bench in place, or removes it (null), without asking the server again. */
+  updateBench(id: string, counts: BenchCounts | null): void;
+}
+
+type BenchFeature = {
+  type: "Feature";
+  geometry: { type: "Point"; coordinates: [number, number] };
+  properties: BenchSummary;
+};
+type BenchCollection = { type: "FeatureCollection"; features: BenchFeature[] };
 
 // Map layers cannot read CSS variables. This is emerald-700, the same colour as --primary.
 const GREEN = "#047857";
+/** Benches reported missing: gray-400, drawn faded. */
+const GREY = "#9ca3af";
 const BLANK_STYLE: StyleSpecification = {
   version: 8,
   sources: {},
@@ -35,9 +58,14 @@ const BLANK_STYLE: StyleSpecification = {
     },
   ],
 };
-const EMPTY = { type: "FeatureCollection" as const, features: [] };
+const EMPTY: BenchCollection = { type: "FeatureCollection", features: [] };
 /** The most benches `/api/benches` returns for one box. */
 const MAX_FEATURES = 2000;
+/**
+ * How long a change made from the drawer outlives area responses: the area response's one-minute cache, plus a
+ * minute for a slow response.
+ */
+const OVERRIDE_MS = 2 * 60_000;
 const selectedFilter = (id: string | null) =>
   ["==", ["get", "id"], id ?? ""] as ["==", ["get", string], string];
 
@@ -45,21 +73,30 @@ export function BenchMap({
   selectedId,
   onSelect,
   initialCentre,
+  ref,
 }: {
   selectedId: string | null;
   onSelect: (bench: BenchSummary) => void;
   /** Where to open instead of the UK view, for example a bench just added. Read once, when the map is created. */
   initialCentre?: { lat: number; lng: number } | null;
+  ref?: React.Ref<BenchMapHandle>;
 }) {
   const initialCentreRef = useRef(initialCentre);
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
   const onSelectRef = useRef(onSelect);
   const selectedIdRef = useRef(selectedId);
+  const updateRef = useRef<BenchMapHandle["updateBench"]>(() => {});
   onSelectRef.current = onSelect;
   selectedIdRef.current = selectedId;
   const [baseMapFailed, setBaseMapFailed] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
+
+  useImperativeHandle(
+    ref,
+    () => ({ updateBench: (id, counts) => updateRef.current(id, counts) }),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +145,41 @@ export function BenchMap({
       // The last box loaded and how many benches it held. A view inside it needs no new request,
       // unless the response was cut off at the server's limit.
       let loaded: { box: Box; count: number } | null = null;
+      // What the map is showing, so one bench can be changed in place after a visit, a flag or an admin action.
+      let current: BenchCollection = EMPTY;
+      // Changes the server confirmed after a visit, a flag or an admin action, by bench id. An area response that
+      // was requested before the change, or comes from the browser cache, would otherwise bring back the old marker,
+      // so every change is laid over every area response for OVERRIDE_MS.
+      const overrides = new Map<
+        string,
+        { counts: BenchCounts | null; at: number }
+      >();
+      const withOverrides = (data: BenchCollection): BenchCollection => {
+        const now = Date.now();
+        for (const [id, change] of overrides) {
+          if (now - change.at > OVERRIDE_MS) overrides.delete(id);
+        }
+        if (overrides.size === 0) return data;
+        return {
+          ...data,
+          features: data.features.flatMap((f) => {
+            const change = overrides.get(f.properties.id);
+            if (!change) return [f];
+            if (!change.counts) return [];
+            return [
+              { ...f, properties: { ...f.properties, ...change.counts } },
+            ];
+          }),
+        };
+      };
+      const show = (data: BenchCollection) => {
+        current = withOverrides(data);
+        (m.getSource("benches") as GeoJSONSource | undefined)?.setData(current);
+      };
+      updateRef.current = (id, counts) => {
+        overrides.set(id, { counts, at: Date.now() });
+        show(current);
+      };
 
       const refresh = async () => {
         const b = m.getBounds();
@@ -137,11 +209,12 @@ export function BenchMap({
           if (!res.ok) return;
           const data: { features?: unknown } = await res.json();
           if (cancelled || controller.signal.aborted) return;
-          (m.getSource("benches") as GeoJSONSource | undefined)?.setData(data);
+          const features = Array.isArray(data?.features);
+          show(features ? (data as BenchCollection) : EMPTY);
           loaded = {
             box,
-            count: Array.isArray(data?.features)
-              ? data.features.length
+            count: features
+              ? (data as BenchCollection).features.length
               : MAX_FEATURES,
           };
         } catch {
@@ -208,7 +281,25 @@ export function BenchMap({
           source: "benches",
           filter: ["!", ["has", "point_count"]],
           paint: {
-            "circle-color": GREEN,
+            // A bench reported missing by two or more people is grey and faded.
+            "circle-color": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              GREY,
+              GREEN,
+            ],
+            "circle-opacity": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              0.6,
+              1,
+            ],
+            "circle-stroke-opacity": [
+              "case",
+              ["boolean", ["get", "missing"], false],
+              0.6,
+              1,
+            ],
             "circle-radius": 11,
             "circle-stroke-width": 3,
             "circle-stroke-color": "#ffffff",
@@ -216,6 +307,7 @@ export function BenchMap({
         });
         // A new style starts with an empty source, so whatever was loaded before is gone.
         loaded = null;
+        current = EMPTY;
         refresh();
       });
 
@@ -248,6 +340,10 @@ export function BenchMap({
           displayName: String(p.displayName),
           added: String(p.added),
           photoKey: String(p.photoKey),
+          visitCount: Number(p.visitCount ?? 0),
+          // Null properties are dropped by the map, so a missing value means no visits yet.
+          lastVisited: typeof p.lastVisited === "string" ? p.lastVisited : null,
+          missing: p.missing === true,
         });
       });
 
@@ -264,6 +360,7 @@ export function BenchMap({
     return () => {
       cancelled = true;
       inflight?.abort();
+      updateRef.current = () => {};
       map?.remove();
       mapRef.current = null;
     };
