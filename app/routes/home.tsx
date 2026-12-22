@@ -114,15 +114,26 @@ export default function Home() {
               Sign in to add a bench
             </Button>
           )}
+          {/* Each link is padded to a 32px-high target; signing in is agreement to the terms, so say so beside it. */}
           <nav
             aria-label="Legal"
-            className="pointer-events-auto flex gap-3 rounded-full bg-background/80 px-3 py-0.5 text-muted-foreground text-xs backdrop-blur"
+            className="pointer-events-auto flex flex-wrap items-center justify-center rounded-2xl bg-background/80 px-1 text-center text-muted-foreground text-xs backdrop-blur"
           >
-            <Link to="/privacy" className="py-1 hover:underline">
-              Privacy
+            {!signedIn && (
+              <span className="ps-2">By signing in you agree to the</span>
+            )}
+            <Link
+              to="/terms"
+              className="px-2 py-2 underline-offset-2 hover:underline"
+            >
+              {signedIn ? "Terms" : "terms"}
             </Link>
-            <Link to="/terms" className="py-1 hover:underline">
-              Terms
+            {!signedIn && <span>and</span>}
+            <Link
+              to="/privacy"
+              className="px-2 py-2 underline-offset-2 hover:underline"
+            >
+              {signedIn ? "Privacy" : "privacy policy"}
             </Link>
           </nav>
         </div>

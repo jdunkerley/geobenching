@@ -29,14 +29,17 @@ export function LegalPage({
 }
 
 export function Section({
+  id,
   title,
   children,
 }: {
+  id?: string;
   title: string;
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-2">
+    // scroll-mt clears the sticky header when the section is linked to by its id.
+    <section id={id} className="flex scroll-mt-20 flex-col gap-2">
       <h2 className="font-heading font-semibold text-base">{title}</h2>
       {children}
     </section>
