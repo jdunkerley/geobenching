@@ -1,4 +1,4 @@
-import { CONTACT_LIMITS, TOPICS, type Topic } from '~/lib/contact';
+import { CONTACT_LIMITS, TOPICS, type Topic } from '../lib/contact';
 
 export const LIMITS = CONTACT_LIMITS;
 export type { Topic };
