@@ -24,6 +24,10 @@ describe('canViewPhoto', () => {
 	const other = { id: 'x', displayName: 'X', role: 'user' as const, banned: false };
 	const admin = { id: 'a', displayName: 'A', role: 'admin' as const, banned: false };
 
+	it('lets anyone see the photo of a bench that is gone', () => {
+		expect(canViewPhoto({ status: 'gone', userId: 'o' }, null)).toBe(true);
+	});
+
 	it('lets anyone see published photos', () => {
 		expect(canViewPhoto({ status: 'published', userId: 'o' }, null)).toBe(true);
 	});
@@ -41,13 +45,22 @@ describe('canViewPhoto', () => {
 });
 
 describe('servePhoto', () => {
-	it('serves a published photo publicly with immutable caching', async () => {
+	it('serves a published photo publicly, cached for one day', async () => {
 		const { bench } = await upload();
 		const res = await servePhoto(env.DB, env.PHOTOS, null, bench.photoKey, 'thumb');
 		expect(res.status).toBe(200);
 		expect(res.headers.get('content-type')).toBe('image/jpeg');
 		expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-		expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+		expect(res.headers.get('cache-control')).toBe('public, max-age=86400');
+		await res.arrayBuffer();
+	});
+
+	it('serves the photo of a bench that is gone publicly', async () => {
+		const { bench } = await upload();
+		await setBenchStatus(env.DB, bench.id, 'gone', null);
+		const res = await servePhoto(env.DB, env.PHOTOS, null, bench.photoKey, 'main');
+		expect(res.status).toBe(200);
+		expect(res.headers.get('cache-control')).toBe('public, max-age=86400');
 		await res.arrayBuffer();
 	});
 

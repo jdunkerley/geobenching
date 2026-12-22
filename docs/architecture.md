@@ -1,6 +1,6 @@
 # GeoBenching: architecture
 
-Last updated: 2026-11-20, after the first deploy and the council review of pull request 1.
+Last updated: 2026-12-21, while adding bench visits (spec: `superpowers/specs/2026-12-21-bench-visits-design.md`).
 
 This describes the system as built. The original design is in `superpowers/specs/2026-11-19-geobenching-design.md`; the reasons behind the choices are in `decision-log.md`.
 
@@ -71,7 +71,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `benches.ts` | All bench SQL, including the bounding-box query |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
-| `moderation/` | `decide` (verdict to status), `combineVerdicts`, `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
+| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads from Task 3 of the visits plan), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `access.ts` | Who may see a photo, and serving it with the right cache headers |
 | `reports.ts` | Reporting a bench; the admin queue query |
@@ -102,6 +102,10 @@ erDiagram
   users ||--o{ benches : adds
   users ||--o{ reports : files
   benches ||--o{ reports : receives
+  users ||--o{ visits : makes
+  benches ||--o{ visits : receives
+  users ||--o{ missing_reports : files
+  benches ||--o{ missing_reports : receives
   users { text id PK
           text google_sub UK
           text display_name
@@ -129,13 +133,23 @@ erDiagram
             int created_at }
   banned_subjects { text subject_key PK
                     int created_at }
+  visits { text bench_id PK
+           text user_id PK
+           int visited_at
+           text photo_key UK
+           text photo_status
+           text moderation_reason }
+  missing_reports { text id UK
+                    text bench_id PK
+                    text user_id PK
+                    int created_at }
 ```
 
-- Deleting a user removes their sessions, benches and reports (`ON DELETE CASCADE`).
+- Deleting a user removes their sessions, benches, reports, visits and missing reports; deleting a bench removes its reports, visits and missing reports (`ON DELETE CASCADE`).
 - `uploads` and `banned_subjects` deliberately have no link to `users`. They are keyed by a one-way hash of the Google account id so that the upload limit survives deleting a bench or an account, and a ban survives deleting the account. Upload rows are pruned after 24 hours.
 - No email address or profile picture is stored.
-- R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg`. The key is random and unrelated to the bench id.
-- Bench status is `pending`, `published` or `rejected`.
+- R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg` for bench photos, and will hold visit photos the same way once users can upload them (Task 5 of the visits plan). The key is random, fresh per upload, and unrelated to the bench id.
+- Bench status is `pending`, `published`, `rejected` or `gone`. Only an admin sets `gone`, for a bench that is no longer there: it leaves the map but keeps its photos. A visit photo has its own status, `pending`, `published` or `rejected`, typed `ModerationStatus`, which never includes `gone`. A `CHECK` keeps a visit's `photo_key` and `photo_status` consistent: a stored photo is pending or published, and a rejected photo has no key.
 
 ## Main flows
 
@@ -210,7 +224,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 | Cross-site requests | Every action first checks that the `Origin` header matches the site |
 | Authorisation | Every loader and action calls a guard; `/me` acts only on the signed-in user's own data; the ban target is derived from the bench, not from the form |
 | Photo metadata | Removed twice: canvas re-encoding in the browser, then the server sanitiser, which keeps only an allowlist of JPEG segments and rejects anything unknown |
-| Photo access | `/photos` looks the bench up by key. Published: public, cached for a year. Pending: owner or admin only, never cached. Rejected or unknown: 404 |
+| Photo access | `/photos` looks the bench up by key. Published (or gone): public, cached for a day. Pending: owner or admin only, never cached. Rejected or unknown: 404 |
 | Public data | Photo, location (rounded to about 1 metre), note, display name, month and year. Never user ids or exact times |
 | Content Security Policy | Scripts limited to the site plus a per-request nonce; images and connections limited to the site and the tile host. Applied in production builds |
 | Abuse | 20 uploads a day per person, reserved atomically so parallel requests cannot exceed it; the request body is capped at 2 MB as it is read, with or without a `Content-Length`; suspended users cannot upload or report; the fake moderator cannot be enabled in a production build |
@@ -228,7 +242,7 @@ The map asks `/api/benches` for a box somewhat larger than the screen, rounded s
 - **Sign-in has had one real round trip**, by the owner, on the deployed site.
 - **CPU time on the free plan is unmeasured.** An upload parses a multipart body, sanitises two images and base64-encodes them.
 - **The automatic deploy has not run yet.** The site was deployed by hand; the first push to `main` is the deploy job's first run.
-- A published photo stays in the browser cache of anyone who has already seen it, for up to a year, after it is taken down.
+- A published photo stays in the browser cache of anyone who has already seen it for up to a day after it is taken down. Copies fetched before the one-day change was deployed keep their one-year lifetime.
 - A bench added by someone else inside the area the map has already loaded does not appear until the view moves or the page reloads.
 - Notes and display names are not moderated automatically.
 - Local `npm run dev` needs `npx wrangler login`, because the Workers AI binding only exists remotely.

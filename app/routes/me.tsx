@@ -113,11 +113,15 @@ type Bench = Route.ComponentProps["loaderData"]["benches"][number];
 
 const STATUS: Record<
   Bench["status"],
-  { label: string; variant: "success" | "warning" | "error" }
+  {
+    label: string;
+    variant: "success" | "warning" | "error" | "secondary";
+  }
 > = {
   published: { label: "On the map", variant: "success" },
   pending: { label: "Waiting for review", variant: "warning" },
   rejected: { label: "Not accepted", variant: "error" },
+  gone: { label: "No longer there", variant: "secondary" },
 };
 
 function ConfirmDelete({

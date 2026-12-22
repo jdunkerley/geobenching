@@ -7,7 +7,11 @@ export interface User {
 	banned: boolean;
 }
 
-export type BenchStatus = 'pending' | 'published' | 'rejected';
+/** `gone` is set only by an admin, for a bench that is no longer there. It leaves the map but keeps its photos. */
+export type BenchStatus = 'pending' | 'published' | 'rejected' | 'gone';
+/** What the automated check or an admin can decide about one uploaded photo. Never `gone`. */
+export type ModerationStatus = 'pending' | 'published' | 'rejected';
+export type VisitPhotoStatus = ModerationStatus;
 export type PhotoSize = 'main' | 'thumb';
 
 export interface Bench {
@@ -30,4 +34,13 @@ export interface Verdict {
 
 export interface Moderator {
 	moderate(jpeg: Uint8Array): Promise<Verdict>;
+}
+
+export interface Visit {
+	benchId: string;
+	userId: string;
+	visitedAt: number;
+	photoKey: string | null;
+	photoStatus: VisitPhotoStatus | null;
+	moderationReason: string | null;
 }
