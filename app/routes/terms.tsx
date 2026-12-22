@@ -101,10 +101,18 @@ export default function Terms() {
           free of errors.
         </p>
         <p>
-          We are not liable for any loss arising from your use of GeoBenching,
-          or from relying on information on the map. Nothing in these terms
-          limits liability that cannot be limited by law, including liability
-          for death or personal injury caused by negligence, or for fraud.
+          We take reasonable care in running GeoBenching, but bench information
+          comes from other users and we cannot check it. We are not responsible
+          for loss that was not reasonably foreseeable when you started using
+          GeoBenching, or for loss caused by relying on what other users have
+          posted. GeoBenching is for personal use, so we are not liable for any
+          business losses.
+        </p>
+        <p>
+          Nothing in these terms limits liability that cannot be limited by law,
+          including liability for death or personal injury caused by negligence,
+          or for fraud. Nothing in these terms affects your statutory rights as
+          a consumer.
         </p>
       </Section>
 
@@ -117,10 +125,12 @@ export default function Terms() {
 
       <Section title="Changes to these terms">
         <p>
-          We may update these terms. If we do, we will change the date at the
-          top of this page. If a change is significant, we will say so in the
-          app. If you continue to use GeoBenching after a change, you accept the
-          new terms.
+          We may update these terms to reflect changes to GeoBenching, to the
+          law, or to how we run the service. If we do, we will change the date
+          at the top of this page. We will announce significant changes in the
+          app at least 14 days before they take effect. If you do not agree to a
+          change, you can stop using GeoBenching and delete your account before
+          it takes effect.
         </p>
       </Section>
 

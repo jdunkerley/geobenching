@@ -100,10 +100,17 @@ export default function Privacy() {
             Visits: your display name, the month of your visit, and your photo
             once it has passed moderation.
           </li>
-          <li>The number of visits a bench has had.</li>
           <li>
-            When enough people have flagged it, a bench is shown as possibly
-            missing, with the number of flags. Who flagged it is not shown.
+            The number of visits a bench has had, and the month of the most
+            recent one.
+          </li>
+          <li>
+            How many people have flagged a bench as missing. Once enough have,
+            the bench is shown as possibly missing. Who flagged it is not shown.
+          </li>
+          <li>
+            If a bench is marked as gone, it leaves the map, but its published
+            photos can still be opened by anyone who has their link.
           </li>
         </ul>
         <p>
@@ -198,12 +205,13 @@ export default function Privacy() {
           </li>
           <li>Upload counts: see above.</li>
           <li>
-            Our database keeps restore points for up to 30 days, so deleted data
-            can remain in them for up to 30 days before it is gone for good.
+            Our database keeps restore points for up to 30 days, so deleted
+            records can remain in them for up to 30 days.
           </li>
           <li>
             Published photos can stay in browser caches, including other
-            people's, for up to a day after they are deleted.
+            people's, for up to a day after they are deleted. Copies cached
+            before 22 December 2026 can last up to a year.
           </li>
           <li>
             If an account is suspended for breaking the terms, we keep a one-way
@@ -226,6 +234,11 @@ export default function Privacy() {
           <li>your flags and reports</li>
           <li>other people's visits to your benches</li>
         </ul>
+        <p>
+          A deleted photo can no longer be opened through GeoBenching. If
+          deleting its stored file fails, the file can stay in our storage until
+          we remove it. If you want us to check, contact us.
+        </p>
       </Section>
 
       <Section id="cookies" title="Cookies">
@@ -254,9 +267,17 @@ export default function Privacy() {
           <li>restrict how we use it, or object to our use of it</li>
         </ul>
         <p>
-          You can change your display name and delete your content and account
-          yourself. For anything else, contact us and we will reply within one
-          month.
+          On <Link to="/me">My benches</Link> you can yourself:
+        </p>
+        <ul>
+          <li>change your display name</li>
+          <li>delete a bench</li>
+          <li>remove a visit, with its photo</li>
+          <li>delete your account</li>
+        </ul>
+        <p>
+          You cannot withdraw a missing flag or a report yourself. For that, or
+          for anything else, contact us and we will reply within one month.
         </p>
         <p>
           If you are unhappy with how we handle your data, you can complain to
