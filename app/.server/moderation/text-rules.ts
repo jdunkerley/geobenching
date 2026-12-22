@@ -79,7 +79,8 @@ const NOT_PHONES = new RegExp(
 		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\1${YEAR}\\b`,
 		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\2\\d{2}\\s*[-–]?\\s*${DAY}\\2${MONTH}\\2\\d{2}\\b`,
 		`\\b${YEAR}\\s?[-–]\\s?${YEAR}\\b`,
-		'\\b[A-Z]{2}\\s?\\d{3,5}\\s?\\d{3,5}\\b'
+		// A grid reference's easting and northing have the same number of digits; a phone number's groups usually do not.
+		'\\b[A-Z]{2}\\s?(?:\\d{3}\\s?\\d{3}|\\d{4}\\s?\\d{4}|\\d{5}\\s?\\d{5})\\b'
 	].join('|'),
 	'g'
 );

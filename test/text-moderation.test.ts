@@ -96,6 +96,10 @@ describe('breaksTextRules', () => {
 			'Call 020 7946 2001',
 			'(0161) 496 2012',
 			'Call +44-20-7946-0018',
+			'CALL ME ON 020 7946 0018',
+			'RING ME ON 07700 900 123',
+			'Tel: GB 020 7946 0018',
+			'Dave UK 0800 123 4567',
 			'Call +44.20.7946.0018',
 			'BenchPics.com'
 		]) {
