@@ -2,13 +2,13 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { getBench } from '../app/.server/benches';
 import { banUser, rejectBench } from '../app/.server/lifecycle';
-import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { CLEAN, CLEAN_TEXT, FakeModerator, FakeTextChecker } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { reserveUpload, UPLOADS_PER_DAY } from '../app/.server/ratelimit';
 import { queueRevision } from '../app/.server/reports';
 import { subjectKeyOfUser } from '../app/.server/subject';
-import type { Moderator, Verdict } from '../app/.server/types';
-import { createBench, type UploadInput } from '../app/.server/upload';
+import type { Moderator, TextChecker, Verdict } from '../app/.server/types';
+import { createBench, NOTE_REFUSED, type UploadInput } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 const input = (over: Partial<UploadInput> = {}): UploadInput => ({
@@ -19,7 +19,12 @@ const input = (over: Partial<UploadInput> = {}): UploadInput => ({
 	note: '  Lovely spot  ',
 	...over
 });
-const deps = (moderator: Moderator = new FakeModerator(CLEAN)) => ({ db: env.DB, bucket: env.PHOTOS, moderator });
+const deps = (moderator: Moderator = new FakeModerator(CLEAN), textChecker: TextChecker = new FakeTextChecker()) => ({
+	db: env.DB,
+	bucket: env.PHOTOS,
+	moderator,
+	textChecker
+});
 
 /** Runs fn with console.error silenced, for tests that deliberately trigger a logged failure. */
 const quietly = async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -140,7 +145,11 @@ describe('createBench', () => {
 			}
 		});
 		const result = await quietly(() =>
-			createBench({ db: env.DB, bucket, moderator: new FakeModerator({ ...CLEAN, unsafe: true }) }, user, input())
+			createBench(
+				{ db: env.DB, bucket, moderator: new FakeModerator({ ...CLEAN, unsafe: true }), textChecker: new FakeTextChecker() },
+				user,
+				input()
+			)
 		);
 		if (result.kind !== 'created') throw new Error(result.message);
 		expect(result).toMatchObject({ kind: 'created', status: 'rejected' });
@@ -171,7 +180,9 @@ describe('createBench', () => {
 			},
 			batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements)
 		} as unknown as D1Database;
-		const result = await quietly(() => createBench({ db, bucket, moderator: new FakeModerator(CLEAN) }, user, input()));
+		const result = await quietly(() =>
+			createBench({ db, bucket, moderator: new FakeModerator(CLEAN), textChecker: new FakeTextChecker() }, user, input())
+		);
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
 		expect(puts.length).toBe(2);
 		for (const key of puts) expect(deletes).toContain(key);
@@ -201,6 +212,64 @@ describe('createBench', () => {
 		}
 		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
 		expect(count!.n).toBe(0);
+	});
+
+	it('refuses a flagged note before taking a slot or storing anything', async () => {
+		const user = await makeUser();
+		const { bucket, puts } = recordingBucket();
+		const cases: Array<[string, TextChecker, string]> = [
+			['what a shit bench', new FakeTextChecker(), NOTE_REFUSED.offensive],
+			['You are all clowns', new FakeTextChecker({ ...CLEAN_TEXT, offensive: true }), NOTE_REFUSED.offensive],
+			['call 07700 900123', new FakeTextChecker(), NOTE_REFUSED.contactDetails],
+			['I live at 12 Acacia Avenue', new FakeTextChecker({ ...CLEAN_TEXT, contactDetails: true }), NOTE_REFUSED.contactDetails]
+		];
+		for (const [note, textChecker, message] of cases) {
+			const moderator = new FakeModerator(CLEAN);
+			const result = await createBench({ db: env.DB, bucket, moderator, textChecker }, user, input({ note }));
+			expect(result, note).toEqual({ kind: 'error', httpStatus: 400, message });
+			expect(moderator.calls).toBe(0);
+		}
+		expect(puts.length).toBe(0);
+		expect(await slotsOf(user.id)).toBe(0);
+		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
+		expect(count!.n).toBe(0);
+	});
+
+	it('does not check an empty note', async () => {
+		const user = await makeUser();
+		const textChecker = new FakeTextChecker(new Error('should not be called'));
+		const result = await createBench(deps(undefined, textChecker), user, input({ note: '  ' }));
+		expect(result).toMatchObject({ kind: 'created', status: 'published' });
+		expect(textChecker.calls).toBe(0);
+	});
+
+	it('holds a bench for review when its note could not be checked', async () => {
+		const user = await makeUser();
+		const result = await quietly(() => createBench(deps(undefined, new FakeTextChecker(new Error('AI down'))), user, input()));
+		if (result.kind !== 'created') throw new Error(result.message);
+		expect(result.status).toBe('pending');
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench.status).toBe('pending');
+		expect(bench.moderationReason).toMatch(/note could not be checked/);
+	});
+
+	it('gives both reasons when the photo is held and the note could not be checked', async () => {
+		const user = await makeUser();
+		const result = await quietly(() =>
+			createBench(deps(new FakeModerator({ ...CLEAN, isBench: false }), new FakeTextChecker(new Error('AI down'))), user, input())
+		);
+		if (result.kind !== 'created') throw new Error(result.message);
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench.status).toBe('pending');
+		expect(bench.moderationReason).toMatch(/could not see a bench.*note could not be checked/);
+	});
+
+	it('still rejects an unsafe photo when the note could not be checked', async () => {
+		const user = await makeUser();
+		const result = await quietly(() =>
+			createBench(deps(new FakeModerator({ ...CLEAN, unsafe: true }), new FakeTextChecker(new Error('AI down'))), user, input())
+		);
+		expect(result).toMatchObject({ kind: 'created', status: 'rejected' });
 	});
 
 	it('stores an empty note as null', async () => {
@@ -233,7 +302,13 @@ describe('createBench', () => {
 			},
 			delete: async () => {}
 		} as unknown as R2Bucket;
-		await quietly(() => createBench({ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN) }, user, input()));
+		await quietly(() =>
+			createBench(
+				{ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN), textChecker: new FakeTextChecker() },
+				user,
+				input()
+			)
+		);
 		expect(await slots()).toBe(0);
 
 		await createBench(deps(new FakeModerator({ ...CLEAN, unsafe: true })), user, input());
@@ -258,7 +333,11 @@ describe('createBench', () => {
 			delete: async () => {}
 		} as unknown as R2Bucket;
 		const result = await quietly(() =>
-			createBench({ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN) }, user, input())
+			createBench(
+				{ db: env.DB, bucket: brokenBucket, moderator: new FakeModerator(CLEAN), textChecker: new FakeTextChecker() },
+				user,
+				input()
+			)
 		);
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
 		const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM benches WHERE user_id = ?').bind(user.id).first<{ n: number }>();
@@ -348,7 +427,7 @@ describe('createBench', () => {
 		await env.DB.prepare('UPDATE users SET banned = 1 WHERE id = ?').bind(user.id).run();
 		const { bucket, puts, deletes } = recordingBucket();
 		const moderator = new FakeModerator(CLEAN);
-		const result = await createBench({ db: env.DB, bucket, moderator }, user, input());
+		const result = await createBench({ db: env.DB, bucket, moderator, textChecker: new FakeTextChecker() }, user, input());
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 403 });
 		expect(moderator.calls).toBe(0);
 		for (const key of puts) expect(deletes).toContain(key);
@@ -377,7 +456,7 @@ describe('createBench', () => {
 			batch: () => Promise.reject(new Error('D1 down'))
 		} as unknown as D1Database;
 		const moderator = new FakeModerator(CLEAN);
-		const result = await quietly(() => createBench({ db, bucket, moderator }, user, input()));
+		const result = await quietly(() => createBench({ db, bucket, moderator, textChecker: new FakeTextChecker() }, user, input()));
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 500 });
 		expect(puts.length).toBe(0);
 		expect(moderator.calls).toBe(0);
@@ -388,7 +467,7 @@ describe('createBench', () => {
 		await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
 		const { bucket, puts } = recordingBucket();
 		const moderator = new FakeModerator(CLEAN);
-		const result = await createBench({ db: env.DB, bucket, moderator }, user, input());
+		const result = await createBench({ db: env.DB, bucket, moderator, textChecker: new FakeTextChecker() }, user, input());
 		expect(result).toMatchObject({ kind: 'error', httpStatus: 403 });
 		expect(puts.length).toBe(0);
 		expect(moderator.calls).toBe(0);

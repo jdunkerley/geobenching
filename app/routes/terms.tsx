@@ -24,8 +24,8 @@ export default function Terms() {
           <li>You must be at least 13 years old to create an account.</li>
           <li>You are responsible for what is done with your account.</li>
           <li>
-            Choose a display name that is not offensive and does not pretend to
-            be someone else.
+            Choose a display name that is family friendly, does not pretend to
+            be someone else, and does not include contact details.
           </li>
         </ul>
       </Section>
@@ -46,6 +46,13 @@ export default function Terms() {
             personal details
           </li>
           <li>it is not offensive, illegal, misleading or advertising</li>
+          <li>
+            notes are family friendly: no swearing, crude language or insults
+          </li>
+          <li>
+            notes do not include email addresses, phone numbers, links, social
+            media handles or home addresses
+          </li>
         </ul>
       </Section>
 
@@ -79,8 +86,9 @@ export default function Terms() {
 
       <Section title="Moderation and suspension">
         <p>
-          Photos are checked automatically and may be reviewed by a person. We
-          may decline, hide or remove any content.
+          Photos, notes and display names you choose are checked automatically,
+          and may be reviewed by a person. We may decline, hide or remove any
+          content.
         </p>
         <p>
           We may suspend an account that breaks these terms. A suspended account

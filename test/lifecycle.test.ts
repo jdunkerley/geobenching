@@ -5,7 +5,7 @@ import { upsertGoogleUser } from '../app/.server/auth/users';
 import { getBench, listByUser } from '../app/.server/benches';
 import { approveBench, banBenchOwner, banUser, deleteAccount, rejectBench, removeBench } from '../app/.server/lifecycle';
 import { flagMissing, markGone, missingRevision } from '../app/.server/missing';
-import { CLEAN, FakeModerator } from '../app/.server/moderation/fake';
+import { CLEAN, FakeModerator, FakeTextChecker } from '../app/.server/moderation/fake';
 import { getPhoto } from '../app/.server/photos';
 import { queueRevision, reportBench } from '../app/.server/reports';
 import { subjectKeyFor } from '../app/.server/subject';
@@ -14,13 +14,17 @@ import { createBench } from '../app/.server/upload';
 import { buildJpeg, makeUser } from './helpers';
 
 async function upload(owner: User, verdict = CLEAN) {
-	const result = await createBench({ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict) }, owner, {
-		main: buildJpeg(),
-		thumb: buildJpeg({ width: 400, height: 300 }),
-		lat: 1,
-		lng: 1,
-		note: null
-	});
+	const result = await createBench(
+		{ db: env.DB, bucket: env.PHOTOS, moderator: new FakeModerator(verdict), textChecker: new FakeTextChecker() },
+		owner,
+		{
+			main: buildJpeg(),
+			thumb: buildJpeg({ width: 400, height: 300 }),
+			lat: 1,
+			lng: 1,
+			note: null
+		}
+	);
 	if (result.kind !== 'created') throw new Error(result.message);
 	return (await getBench(env.DB, result.benchId))!;
 }

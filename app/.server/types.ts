@@ -44,3 +44,15 @@ export interface Visit {
 	photoStatus: VisitPhotoStatus | null;
 	moderationReason: string | null;
 }
+
+/** What the text check says about a bench note or a display name. */
+export interface TextVerdict {
+	/** Swearing, crude or sexual language, insults, hate, threats or anything else unsuitable for a family audience. */
+	offensive: boolean;
+	/** An email address, phone number, web link, social media handle or home address. */
+	contactDetails: boolean;
+}
+
+export interface TextChecker {
+	checkText(text: string): Promise<TextVerdict>;
+}

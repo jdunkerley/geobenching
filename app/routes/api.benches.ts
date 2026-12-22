@@ -2,7 +2,7 @@ import { listPublishedInBox } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
 import { readFormCapped } from "~/.server/http";
 import { parseBbox, parseNumber } from "~/.server/input";
-import { getModerator } from "~/.server/moderation";
+import { getModerator, getTextChecker } from "~/.server/moderation";
 import { createBench, LIMITS } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
 
@@ -54,7 +54,12 @@ export async function action({ request, context }: Route.ActionArgs) {
   const noteField = form.get("note");
 
   const result = await createBench(
-    { db: env.DB, bucket: env.PHOTOS, moderator: getModerator(env) },
+    {
+      db: env.DB,
+      bucket: env.PHOTOS,
+      moderator: getModerator(env),
+      textChecker: getTextChecker(env),
+    },
     user,
     {
       main: new Uint8Array(await main.arrayBuffer()),

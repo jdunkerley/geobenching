@@ -30,7 +30,7 @@ Everything server-side is one Cloudflare Worker. It server-renders the pages, ru
 | Map | MapLibre GL JS 6, OpenFreeMap `positron` style | Loaded only in the browser, through `app/lib/maplibre.ts` |
 | Database | Cloudflare D1 | Binding `DB`; schema in `migrations/` |
 | Photo storage | Cloudflare R2 | Binding `PHOTOS`; private; two objects per bench |
-| Moderation | Workers AI vision model | Binding `AI`; behind the `Moderator` interface |
+| Moderation | Workers AI vision model, for photos and text | Binding `AI`; behind the `Moderator` and `TextChecker` interfaces |
 | Sign-in | Google OAuth through the `arctic` library | Scopes `openid profile`; secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | Tests | Vitest inside the Workers runtime | `@cloudflare/vitest-plugin`, real local D1 and R2 |
 
@@ -75,7 +75,7 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `missing.ts` | Missing flags: the guarded flag, the queue revision, revision-guarded "Mark as gone" and "Clear flag", the flagged-bench queue |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
-| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads in `visit-upload.ts`), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |
+| `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads in `visit-upload.ts`), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator`. For text: `checkText` (bench notes and display names: the fixed rules in `text-rules.ts`, then the AI), `parseTextVerdict`, the Workers AI text checker, the fake text checker, `getTextChecker` |
 | `upload.ts` | `createBench`: the whole upload pipeline |
 | `visit-upload.ts` | `submitVisit`: a visit submission, with the whole visit photo pipeline when a photo is sent |
 | `my-visits.ts` | The /me Visited rows: never sends the photo key or note of a bench the user may not view |
@@ -210,6 +210,7 @@ sequenceDiagram
   B->>W: POST /api/benches (main, thumb, lat, lng, note)
   W->>W: same-origin, signed in, sizes, coordinates, note length
   W->>W: sanitise both JPEGs
+  W->>A: check the note, if there is one (refused: 400, nothing stored)
   W->>D: reserve an upload slot (atomic)
   W->>R: store both objects
   W->>D: insert bench as pending, if the owner is not suspended
@@ -223,6 +224,7 @@ sequenceDiagram
 | unsafe (either image) | `rejected`; photos deleted |
 | not a bench, or people or number plates visible | stays `pending`; goes to the admin queue |
 | a check errors or times out, and neither image came back unsafe | stays `pending` |
+| the note check errors or times out, and the photo would be published | stays `pending` |
 | otherwise | `published` |
 
 The bench is inserted as `pending` and only an explicit clean verdict publishes it, so any failure leaves it unpublished.

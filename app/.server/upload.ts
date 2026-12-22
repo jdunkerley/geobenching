@@ -1,9 +1,10 @@
 import { applyModeration, getBench, insertBench, setBenchStatus } from './benches';
 import { sanitiseJpeg } from './jpeg';
 import { checkImages } from './moderation/check';
+import { checkText } from './moderation/text';
 import { deletePhotos, putPhoto } from './photos';
 import { releaseUpload, reserveUpload } from './ratelimit';
-import type { ModerationStatus, Moderator, User } from './types';
+import type { ModerationStatus, Moderator, TextChecker, User } from './types';
 
 export const LIMITS = {
 	mainBytes: 1_500_000,
@@ -17,6 +18,7 @@ export interface UploadDeps {
 	db: D1Database;
 	bucket: R2Bucket;
 	moderator: Moderator;
+	textChecker: TextChecker;
 	now?: () => number;
 }
 
@@ -45,6 +47,13 @@ const MESSAGES: Record<ModerationStatus, string> = {
 	rejected: 'Your photo was not accepted.'
 };
 
+/** Shown when the note breaks the text rules. Nothing has been stored, so the person can reword it and send again. */
+export const NOTE_REFUSED = {
+	offensive: 'Please reword your note. It looks like it contains language we do not allow on the map.',
+	contactDetails: 'Please take out any email address, phone number, link, social media handle or home address from your note.'
+} as const;
+const NOTE_UNCHECKED = 'The note could not be checked automatically, so it is waiting for review.';
+
 /** An admin marked the bench gone while its check was still running. Practically unreachable, but typed. */
 const GONE_MESSAGE = 'This bench is no longer on the map.';
 
@@ -62,6 +71,10 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	if (!main.ok) return bad(`The photo could not be used: ${main.error}.`);
 	const thumb = sanitiseJpeg(input.thumb, LIMITS.thumbEdge);
 	if (!thumb.ok) return bad(`The thumbnail could not be used: ${thumb.error}.`);
+
+	// The note is checked before a slot is taken or anything is stored, so a refused note costs the person nothing.
+	const noteCheck = note ? await checkText(deps.textChecker, note) : 'ok';
+	if (noteCheck === 'offensive' || noteCheck === 'contactDetails') return bad(NOTE_REFUSED[noteCheck]);
 
 	// The slot is taken before any storage or AI work, so parallel uploads cannot exceed the limit.
 	// If it cannot be taken (limit reached, or the write failed) nothing else happens.
@@ -108,7 +121,15 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 		return abandon(NOT_SAVED);
 	}
 
-	const outcome = await checkImages(deps.moderator, main.bytes, thumb.bytes);
+	const imageOutcome = await checkImages(deps.moderator, main.bytes, thumb.bytes);
+	// A note the AI could not check never goes public without a person looking at it, and the reason says so even when
+	// the photo is held too. A rejected photo stays rejected.
+	const outcome =
+		noteCheck !== 'unchecked' || imageOutcome.status === 'rejected'
+			? imageOutcome
+			: imageOutcome.status === 'published'
+				? { status: 'pending' as const, reason: NOTE_UNCHECKED }
+				: { status: imageOutcome.status, reason: [imageOutcome.reason, NOTE_UNCHECKED].filter(Boolean).join(' ') };
 
 	if (outcome.status === 'rejected') {
 		// An unsafe verdict always wins, even over a decision made while the check was running.

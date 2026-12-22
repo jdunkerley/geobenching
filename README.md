@@ -2,6 +2,8 @@
 
 A map of benches, built from geolocated phone photos.
 
+Live at **<https://geobenching.james-dunkerley.workers.dev>**.
+
 - Design: `docs/superpowers/specs/2026-11-19-geobenching-design.md`
 - Screen designs: `docs/mockups/`
 - Stack: React Router on Cloudflare Workers, coss ui, D1, R2, Workers AI, MapLibre with OpenFreeMap tiles
@@ -39,8 +41,9 @@ To deploy by hand: `npx wrangler d1 migrations apply geobenching --remote`, then
 Do not share the URL until all of these pass.
 
 1. **Moderation trial, with negative controls.** Run `scripts/moderation-trial.mjs` over a folder of test photos (usage is at the top of the script). Include a photo that is not a bench, which must come back `isBench: false`, and a photo with a face, which must come back `hasPeopleOrPlates: true`, as well as real bench photos. Then upload the same negative controls through the deployed Worker and confirm both are held for review in `/admin` rather than published. If the model ignored the image it would still answer from the text alone, so a clean verdict for every photo means moderation is not working.
-2. **CPU time.** Watch `npx wrangler tail` during the first real uploads and page loads for "exceeded CPU" errors.
-3. **Content Security Policy.** Check the browser console for Content Security Policy errors on `/`, `/add`, `/me` and `/admin`, with the map loaded.
+2. **Text check trial.** Run `scripts/text-moderation-trial.mjs`, which sends sample notes to the text check's prompt: memorial plaques and street names must pass, and insults, disguised swearing, home addresses and social media handles must be caught. Look at every line marked `WRONG`, and check that the times are well under the check's 10-second timeout: above it, every bench with a note would be held for review.
+3. **CPU time.** Watch `npx wrangler tail` during the first real uploads and page loads for "exceeded CPU" errors.
+4. **Content Security Policy.** Check the browser console for Content Security Policy errors on `/`, `/add`, `/me` and `/admin`, with the map loaded.
 
 ## Admin
 
