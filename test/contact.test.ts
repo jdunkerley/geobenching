@@ -8,6 +8,7 @@ import {
 	LIST_LIMIT,
 	listMessages,
 	RETENTION_MS,
+	senderKeyFor,
 	sendMessage
 } from '../app/.server/contact';
 import { deleteAccount } from '../app/.server/lifecycle';
@@ -196,6 +197,20 @@ describe('contact messages', () => {
 		const { messages } = await listMessages(env.DB, now + ACCOUNT_DAILY_CAP);
 		for (const message of messages) await deleteMessage(env.DB, message.id);
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `inbox-again-${now}@example.com`, userId: user.id }, now + 100)).toBe('busy');
+	});
+
+	it('charges the sender key it is given, even if the account is deleted after the key was resolved', async () => {
+		const now = nextEra();
+		const user = await makeUser();
+		const senderKey = await senderKeyFor(env.DB, user.id);
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `race-${now}@example.com`, userId: user.id }, now + i);
+		}
+		await deleteAccount(env.DB, env.PHOTOS, user.id);
+		// Without the key, the deleted account would now look anonymous and get through.
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `race-late-${now}@example.com`, userId: user.id, senderKey }, now + 100)).toBe(
+			'busy'
+		);
 	});
 
 	it('keeps counting against a Google account after it is deleted and created again', async () => {

@@ -76,7 +76,7 @@ export async function senderKeyFor(db: D1Database, userId: string | null): Promi
  */
 export async function sendMessage(
 	db: D1Database,
-	input: { topic: unknown; replyTo: unknown; message: unknown; userId: string | null },
+	input: { topic: unknown; replyTo: unknown; message: unknown; userId: string | null; senderKey?: string },
 	now: number = Date.now()
 ): Promise<SendResult> {
 	if (!isTopic(input.topic)) return 'invalid_topic';
@@ -85,7 +85,9 @@ export async function sendMessage(
 	const message = typeof input.message === 'string' ? input.message.trim() : '';
 	if (message.length < 1 || message.length > LIMITS.message) return 'invalid_message';
 
-	const senderKey = await senderKeyFor(db, input.userId);
+	// The route passes the key it already used for the rate limit, so both limits charge the same sender even if the
+	// account is deleted between the two.
+	const senderKey = input.senderKey ?? (await senderKeyFor(db, input.userId));
 	const cap = senderKey === ANONYMOUS ? DAILY_CAP : ACCOUNT_DAILY_CAP;
 	const messageId = crypto.randomUUID();
 	const [, , insert] = await db.batch([

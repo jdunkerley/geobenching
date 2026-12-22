@@ -73,11 +73,15 @@ export async function action({ request, context }: Route.ActionArgs) {
     replyTo: form.get("replyTo"),
     message: form.get("message"),
     userId,
+    senderKey,
   });
   if (result === "sent") return { ok: true as const };
   return {
     ok: false as const,
-    error: result === "busy" && userId ? ACCOUNT_BUSY : FEEDBACK[result],
+    error:
+      result === "busy" && senderKey !== ANONYMOUS
+        ? ACCOUNT_BUSY
+        : FEEDBACK[result],
   };
 }
 
