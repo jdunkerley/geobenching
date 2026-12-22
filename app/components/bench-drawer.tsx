@@ -521,29 +521,29 @@ export function BenchDrawer({
                   </Alert>
                 </div>
               )}
-              {/* Live regions stay mounted while the drawer is open; only their text changes. */}
-              <div
-                className={
-                  loadFailed
-                    ? "flex items-center justify-between gap-2"
-                    : "sr-only"
-                }
-              >
-                <p className="text-muted-foreground text-sm" role="status">
-                  {loadFailed ? "The bench's details could not be loaded." : ""}
-                </p>
-                {loadFailed && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => reload(benchId, opening.current)}
-                  >
-                    Try again
-                  </Button>
-                )}
-              </div>
             </DrawerPanel>
-            {/* Outside the scrolling body, next to the footer actions whose outcome it reports. */}
+            {/* Live regions stay mounted while the drawer is open; only their text changes. They sit outside the
+                scrolling body, above the footer, so they are on screen however far the body is scrolled. */}
+            <div
+              className={
+                loadFailed
+                  ? "flex items-center justify-between gap-2 px-6 pb-3"
+                  : "sr-only"
+              }
+            >
+              <p className="text-muted-foreground text-sm" role="status">
+                {loadFailed ? "The bench's details could not be loaded." : ""}
+              </p>
+              {loadFailed && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => reload(benchId, opening.current)}
+                >
+                  Try again
+                </Button>
+              )}
+            </div>
             <div className={notice ? "px-6 pb-3" : "sr-only"}>
               <p className="text-muted-foreground text-sm" role="status">
                 {notice ?? ""}

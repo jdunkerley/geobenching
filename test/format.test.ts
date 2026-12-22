@@ -7,9 +7,9 @@ describe('bench copy', () => {
 	});
 
 	it('mentions visits only once someone has visited', () => {
-		const bench = { displayName: 'Ada', added: '2026-11', visitCount: 0, lastVisited: null };
+		const bench = { displayName: 'Ada', added: '2026-11', visitCount: 0 };
 		expect(describeBench(bench)).toBe('Added by Ada, November 2026');
-		expect(describeBench({ ...bench, visitCount: 4, lastVisited: '2027-03' })).toBe('Added by Ada, November 2026 · 4 visits');
+		expect(describeBench({ ...bench, visitCount: 4 })).toBe('Added by Ada, November 2026 · 4 visits');
 		expect(describeBench({ ...bench, visitCount: 1 })).toBe('Added by Ada, November 2026 · 1 visit');
 	});
 });
