@@ -440,16 +440,19 @@ export function BenchDrawer({
       <DrawerPopup ref={popupRef} showBar className="mx-auto max-w-lg">
         {benchId && (
           <>
-            {/* Close sits outside the scrolling body so it is always on screen, level with the drag bar. */}
-            <DrawerClose
-              aria-label="Close"
-              className="absolute end-3 top-2 z-10 bg-popover"
-              render={<Button size="icon" variant="ghost" />}
-            >
-              <XIcon />
-            </DrawerClose>
+            {/* A fixed row for the drag bar and Close, outside the scrolling body: Close is always on screen and
+                nothing scrolls underneath either of them. */}
+            <div className="flex h-12 shrink-0 items-start justify-end px-3 pt-2">
+              <DrawerClose
+                aria-label="Close"
+                className="relative z-10"
+                render={<Button size="icon" variant="ghost" />}
+              >
+                <XIcon />
+              </DrawerClose>
+            </div>
             {/* One scrolling body: separate DrawerPanels each claim full height and split the drawer between them. */}
-            <DrawerPanel className="flex flex-col gap-2 pt-12! pb-4!">
+            <DrawerPanel className="flex flex-col gap-2 pt-0! pb-4!">
               <div className="relative">
                 {bench ? (
                   <img
