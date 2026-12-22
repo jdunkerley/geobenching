@@ -22,8 +22,11 @@ const FEEDBACK: Record<Exclude<SendResult, "sent">, string> = {
   invalid_reply_to:
     "Enter a plain email address we can reply to, like name@example.com.",
   invalid_message: `Write a message of up to ${LIMITS.message} characters.`,
-  busy: "The form is receiving an unusual number of messages. Please try again later. If you still cannot reach us, you can complain to the Information Commissioner's Office at ico.org.uk.",
+  busy: "The form is receiving an unusual number of messages from people who are not signed in. If you have an account, sign in and send it again. Otherwise please try again later. If you still cannot reach us, you can complain to the Information Commissioner's Office at ico.org.uk.",
 };
+/** A signed-in sender's own daily limit, which other people cannot use up. */
+const ACCOUNT_BUSY =
+  "You have sent several messages today. Please wait for our reply, or try again tomorrow.";
 
 /** The form is a few kilobytes at most; refuse anything far larger before reading it. */
 const MAX_FORM_BYTES = 32_000;
@@ -33,14 +36,14 @@ const TRAP_FIELD = "contact_ref_x7";
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
   const env = bindings();
-  // Each sender (by IP address, which is not stored) gets a few sends a minute, so one script cannot use up the
-  // daily backstop for everyone.
+  // Each sender (by IP address, which is not stored) gets a few attempts a minute, checked before the body is read.
+  // This slows a script down; the daily caps in sendMessage are what keep signed-in senders reachable.
   const sender = request.headers.get("CF-Connecting-IP") ?? "unknown";
   if (!(await env.CONTACT_LIMITER.limit({ key: sender })).success) {
     return {
       ok: false as const,
       error:
-        "You have sent several messages just now. Please wait a minute and try again.",
+        "Too many attempts just now. Your message has not been sent. Please wait a minute and try again.",
     };
   }
   const form = await readFormCapped(request, MAX_FORM_BYTES);
@@ -52,15 +55,18 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
   // A bot that fills in the trap field is told the message was sent, and nothing is stored.
   if (form.get(TRAP_FIELD)) return { ok: true as const };
+  const userId = currentUser(context)?.id ?? null;
   const result = await sendMessage(env.DB, {
     topic: form.get("topic"),
     replyTo: form.get("replyTo"),
     message: form.get("message"),
-    userId: currentUser(context)?.id ?? null,
+    userId,
   });
-  return result === "sent"
-    ? { ok: true as const }
-    : { ok: false as const, error: FEEDBACK[result] };
+  if (result === "sent") return { ok: true as const };
+  return {
+    ok: false as const,
+    error: result === "busy" && userId ? ACCOUNT_BUSY : FEEDBACK[result],
+  };
 }
 
 const TOPIC_LABELS = [

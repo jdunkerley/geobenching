@@ -127,8 +127,9 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          Reports, your account identifier and photos waiting for review are
-          visible only to you and our moderators.
+          Reports and your account identifier are visible only to our
+          moderators. Photos waiting for review are visible only to you and our
+          moderators.
         </p>
       </Section>
 
@@ -215,12 +216,13 @@ export default function Privacy() {
           <li>
             Your account, benches and visits: until you delete them or your
             account. A visit is also removed if the bench's owner deletes the
-            bench.
+            bench, or if your account is suspended. A suspended account's
+            benches are taken off the map but kept.
           </li>
           <li>
             Missing flags: until someone records a visit to the bench, a
-            moderator clears them or marks the bench gone, or the bench or your
-            account is deleted.
+            moderator clears them or marks the bench gone, the bench or your
+            account is deleted, or your account is suspended.
           </li>
           <li>
             Reports: until a moderator approves the bench, or the bench or your
@@ -228,9 +230,9 @@ export default function Privacy() {
           </li>
           <li>
             Sign-in: a session can be used for 30 days, or until you sign out.
-            The record of an expired session is deleted if it is presented
-            again, when you sign out, or when you delete your account. Otherwise
-            it stays in our database.
+            Signing out deletes that session. The record of an expired session
+            is deleted if it is presented again, or when your account is deleted
+            or suspended. Otherwise it stays in our database.
           </li>
           <li>Upload counts: see above.</li>
           <li>

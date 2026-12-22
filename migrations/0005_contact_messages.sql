@@ -1,5 +1,5 @@
 -- Messages sent through the /contact form: privacy requests, complaints and anything else. Read and deleted by
--- admins on /admin. Kept until dealt with, and at most a year: app/.server/contact.ts prunes on each send.
+-- admins on /admin. Kept until dealt with; app/.server/contact.ts prunes year-old messages on each send and each /admin load.
 
 CREATE TABLE contact_messages (
   id          TEXT PRIMARY KEY,

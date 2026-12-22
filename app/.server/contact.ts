@@ -5,10 +5,13 @@ export type { Topic };
 /** Messages older than this are deleted when anyone sends a message or an admin opens the review queue. */
 export const RETENTION_MS = 365 * 86_400_000;
 /**
- * A backstop on how many messages the form accepts across everyone in 24 hours, so a flood cannot grow the table
- * without bound. Each sender is limited separately and far sooner, by the CONTACT_LIMITER binding in the route.
+ * How many messages from people who are not signed in the form accepts in 24 hours, so an anonymous flood cannot
+ * grow the table without bound. A patient sender can still use it up, so signed-in senders do not count towards it:
+ * each account has its own ACCOUNT_DAILY_CAP instead, and the busy message tells anonymous senders to sign in.
  */
 export const DAILY_CAP = 500;
+/** How many messages one account can send in 24 hours. */
+export const ACCOUNT_DAILY_CAP = 10;
 /** How many messages the review queue loads at once; the rest wait until earlier ones are deleted. */
 export const LIST_LIMIT = 50;
 const DAY_MS = 86_400_000;
@@ -31,7 +34,7 @@ export type SendResult = 'sent' | 'invalid_topic' | 'invalid_reply_to' | 'invali
  * A plain address: no spaces and none of ? & , ; < > " % ( ) [ ] \ or :, so it cannot carry extra mailto:
  * parameters or recipients into the admin's reply link. Rejects a few unusual but valid addresses, which is fine.
  */
-const EMAIL = /^[A-Za-z0-9.!#$'*+/=^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+const EMAIL = /^[A-Za-z0-9.!#$'*+/=^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$/;
 
 export function isTopic(value: unknown): value is Topic {
 	return typeof value === 'string' && (TOPICS as readonly string[]).includes(value);
@@ -44,8 +47,9 @@ export function isReplyAddress(value: string): boolean {
 const prune = (db: D1Database, now: number) => db.prepare('DELETE FROM contact_messages WHERE created_at <= ?').bind(now - RETENTION_MS);
 
 /**
- * Stores one contact message. The prune, the daily cap and the insert are one transaction: the cap is counted
- * inside the insert, so parallel requests cannot all slip under it.
+ * Stores one contact message. The prune, the daily caps and the insert are one transaction: the caps are counted
+ * inside the insert, so parallel requests cannot all slip under them. A message from an existing account counts
+ * against that account's cap; any other message counts against the shared anonymous cap.
  */
 export async function sendMessage(
 	db: D1Database,
@@ -64,9 +68,12 @@ export async function sendMessage(
 			.prepare(
 				`INSERT INTO contact_messages (id, topic, reply_to, message, user_id, created_at)
 				 SELECT ?1, ?2, ?3, ?4, (SELECT id FROM users WHERE id = ?5), ?6
-				 WHERE (SELECT COUNT(*) FROM contact_messages WHERE created_at > ?7) < ?8`
+				 WHERE CASE WHEN EXISTS (SELECT 1 FROM users WHERE id = ?5)
+				   THEN (SELECT COUNT(*) FROM contact_messages WHERE user_id = ?5 AND created_at > ?7) < ?9
+				   ELSE (SELECT COUNT(*) FROM contact_messages WHERE user_id IS NULL AND created_at > ?7) < ?8
+				 END`
 			)
-			.bind(crypto.randomUUID(), input.topic, replyTo, message, input.userId, now, now - DAY_MS, DAILY_CAP)
+			.bind(crypto.randomUUID(), input.topic, replyTo, message, input.userId, now, now - DAY_MS, DAILY_CAP, ACCOUNT_DAILY_CAP)
 	]);
 	return insert.meta.changes > 0 ? 'sent' : 'busy';
 }

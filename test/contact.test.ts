@@ -1,6 +1,15 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { DAILY_CAP, deleteMessage, LIMITS, LIST_LIMIT, listMessages, RETENTION_MS, sendMessage } from '../app/.server/contact';
+import {
+	ACCOUNT_DAILY_CAP,
+	DAILY_CAP,
+	deleteMessage,
+	LIMITS,
+	LIST_LIMIT,
+	listMessages,
+	RETENTION_MS,
+	sendMessage
+} from '../app/.server/contact';
 import { deleteAccount } from '../app/.server/lifecycle';
 import { makeUser } from './helpers';
 
@@ -69,16 +78,35 @@ describe('contact messages', () => {
 			expect(await sendMessage(env.DB, { ...valid, replyTo }, now), replyTo).toBe('invalid_reply_to');
 		}
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `first.last+tag-${now}@mail.example.co.uk` }, now)).toBe('sent');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `idn-${now}@example.xn--p1ai` }, now)).toBe('sent');
 	});
 
-	it('stops accepting messages once the daily backstop is reached, and accepts again a day later', async () => {
+	it('stops accepting anonymous messages at the daily cap, without blocking signed-in senders', async () => {
 		const now = nextEra();
 		for (let i = 0; i < DAILY_CAP; i++) {
 			expect(await sendMessage(env.DB, { ...valid, replyTo: `cap-${now}@example.com` }, now + i)).toBe('sent');
 		}
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `over-${now}@example.com` }, now + DAILY_CAP)).toBe('busy');
 		expect(await stored(`over-${now}@example.com`)).toBe(0);
+		// A signed-in sender has their own allowance, which the anonymous flood has not touched.
+		const user = await makeUser();
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `member-${now}@example.com`, userId: user.id }, now + DAILY_CAP)).toBe('sent');
 		expect(await sendMessage(env.DB, { ...valid, replyTo: `later-${now}@example.com` }, now + 86_400_000 + DAILY_CAP)).toBe('sent');
+	});
+
+	it('limits each account to ACCOUNT_DAILY_CAP messages a day, separately from other senders', async () => {
+		const now = nextEra();
+		const busy = await makeUser();
+		const other = await makeUser();
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			expect(await sendMessage(env.DB, { ...valid, replyTo: `acct-${now}@example.com`, userId: busy.id }, now + i)).toBe('sent');
+		}
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `acct-over-${now}@example.com`, userId: busy.id }, now + 100)).toBe('busy');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `acct-other-${now}@example.com`, userId: other.id }, now + 100)).toBe('sent');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `acct-anon-${now}@example.com` }, now + 100)).toBe('sent');
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `acct-next-${now}@example.com`, userId: busy.id }, now + 86_400_000)).toBe(
+			'sent'
+		);
 	});
 
 	it('deletes messages older than the retention period on the next send', async () => {
