@@ -65,8 +65,9 @@ export default function Privacy() {
             <strong>Technical logs.</strong> Like any website, our hosting
             provider processes your IP address and browser details to serve and
             secure each request. These request logs are kept for a short period.
-            The contact form also uses your IP address, without storing it, to
-            limit how many messages one sender can send in a minute.
+            If you are not signed in, the contact form also uses your IP
+            address, without storing it, to limit how many messages one sender
+            can send in a minute.
           </li>
           <li>
             <strong>Messages you send us.</strong> If you use the contact form:
@@ -192,9 +193,10 @@ export default function Privacy() {
             <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">
               data processing addendum
             </a>
-            , which uses the UK International Data Transfer Addendum to the EU
-            standard contractual clauses, and by its certification under the UK
-            Extension to the EU-US Data Privacy Framework.
+            . Where a transfer is eligible, it relies on Cloudflare's
+            certification under the UK Extension to the EU-US Data Privacy
+            Framework. Otherwise it uses the UK International Data Transfer
+            Addendum to the EU standard contractual clauses.
           </li>
           <li>
             <strong>OpenFreeMap</strong> serves the map. Your browser fetches
@@ -315,11 +317,12 @@ export default function Privacy() {
           <li>delete your account</li>
         </ul>
         <p>
-          You cannot withdraw a missing flag or a report yourself. For that, or
-          for anything else, contact us and we will reply within one month. We
-          acknowledge a complaint about how we handle your data within 30 days,
-          look into it, keep you updated, and tell you the outcome without undue
-          delay.
+          There is no button to withdraw a missing flag or a report. Recording a
+          visit to the bench clears its missing flags, including yours. For a
+          report, or anything else, contact us and we will reply within one
+          month. We acknowledge a complaint about how we handle your data within
+          30 days, look into it, keep you updated, and tell you the outcome
+          without undue delay.
         </p>
         <p>
           If you are unhappy with how we handle your data, you can complain to

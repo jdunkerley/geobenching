@@ -38,7 +38,11 @@ export async function action({ request, context }: Route.ActionArgs) {
   const env = bindings();
   // Each sender (by IP address, which is not stored) gets a few attempts a minute, checked before the body is read.
   // This slows a script down; the daily caps in sendMessage are what keep signed-in senders reachable.
-  const sender = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  // Signed-in senders are limited by account, so people sharing a mobile or office address do not block each other.
+  const userId = currentUser(context)?.id ?? null;
+  const sender = userId
+    ? `account:${userId}`
+    : `ip:${request.headers.get("CF-Connecting-IP") ?? "unknown"}`;
   if (!(await env.CONTACT_LIMITER.limit({ key: sender })).success) {
     return {
       ok: false as const,
@@ -55,7 +59,6 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
   // A bot that fills in the trap field is told the message was sent, and nothing is stored.
   if (form.get(TRAP_FIELD)) return { ok: true as const };
-  const userId = currentUser(context)?.id ?? null;
   const result = await sendMessage(env.DB, {
     topic: form.get("topic"),
     replyTo: form.get("replyTo"),

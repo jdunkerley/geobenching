@@ -54,7 +54,16 @@ describe('contact messages', () => {
 		const before = await stored();
 		const now = nextEra();
 		expect(await sendMessage(env.DB, { ...valid, topic: 'spam' }, now)).toBe('invalid_topic');
-		for (const replyTo of ['', 'not-an-email', 'a b@example.com', `${'a'.repeat(LIMITS.replyTo)}@example.com`, 42]) {
+		for (const replyTo of [
+			'',
+			'not-an-email',
+			'a b@example.com',
+			'first..last@example.com',
+			'.first@example.com',
+			'first.@example.com',
+			`${'a'.repeat(LIMITS.replyTo)}@example.com`,
+			42
+		]) {
 			expect(await sendMessage(env.DB, { ...valid, replyTo }, now)).toBe('invalid_reply_to');
 		}
 		for (const message of ['', '   ', 'x'.repeat(LIMITS.message + 1), null]) {
@@ -142,6 +151,22 @@ describe('contact messages', () => {
 		expect(messages).toHaveLength(LIST_LIMIT);
 		expect(messages[0]).toMatchObject({ replyTo: `page-0-${now}@example.com`, accountId: user.id, accountName: 'Bea' });
 		expect(messages[1].accountId).toBeNull();
+	});
+
+	it('lists complaints first, then privacy requests, then other messages, each oldest first', async () => {
+		const now = nextEra();
+		const sends = [
+			['other', 'o1'],
+			['privacy', 'p1'],
+			['complaint', 'c1'],
+			['other', 'o2'],
+			['complaint', 'c2']
+		] as const;
+		for (const [i, [topic, tag]] of sends.entries()) {
+			await sendMessage(env.DB, { ...valid, topic, replyTo: `${tag}-${now}@example.com` }, now + i);
+		}
+		const { messages } = await listMessages(env.DB, now + sends.length);
+		expect(messages.map((m) => m.replyTo.split('-')[0])).toEqual(['c1', 'c2', 'p1', 'o1', 'o2']);
 	});
 
 	it('lets an admin delete a message once, and keeps a message when its sender deletes their account', async () => {

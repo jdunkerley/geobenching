@@ -34,7 +34,8 @@ export type SendResult = 'sent' | 'invalid_topic' | 'invalid_reply_to' | 'invali
  * A plain address: no spaces and none of ? & , ; < > " % ( ) [ ] \ or :, so it cannot carry extra mailto:
  * parameters or recipients into the admin's reply link. Rejects a few unusual but valid addresses, which is fine.
  */
-const EMAIL = /^[A-Za-z0-9.!#$'*+/=^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$/;
+const EMAIL =
+	/^[A-Za-z0-9!#$'*+/=^_`{|}~-]+(\.[A-Za-z0-9!#$'*+/=^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$/;
 
 export function isTopic(value: unknown): value is Topic {
 	return typeof value === 'string' && (TOPICS as readonly string[]).includes(value);
@@ -79,8 +80,9 @@ export async function sendMessage(
 }
 
 /**
- * Prunes messages past the retention period, then returns the oldest LIST_LIMIT, so the longest-waiting request is
- * at the top, and how many there are in all.
+ * Prunes messages past the retention period, then returns the first LIST_LIMIT and how many there are in all.
+ * Complaints come first, then privacy requests, then everything else, each oldest first: the ones with legal
+ * deadlines are never pushed off the page by general messages.
  */
 export async function listMessages(db: D1Database, now: number = Date.now()): Promise<{ messages: ContactMessage[]; total: number }> {
 	const [, list, count] = await db.batch<{
@@ -98,7 +100,7 @@ export async function listMessages(db: D1Database, now: number = Date.now()): Pr
 			.prepare(
 				`SELECT m.id, m.topic, m.reply_to, m.message, m.created_at, u.id AS user_id, u.display_name
 				 FROM contact_messages m LEFT JOIN users u ON u.id = m.user_id
-				 ORDER BY m.created_at, m.id LIMIT ?`
+				 ORDER BY CASE m.topic WHEN 'complaint' THEN 0 WHEN 'privacy' THEN 1 ELSE 2 END, m.created_at, m.id LIMIT ?`
 			)
 			.bind(LIST_LIMIT),
 		db.prepare('SELECT COUNT(*) AS total FROM contact_messages')

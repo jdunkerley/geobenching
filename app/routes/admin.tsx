@@ -513,6 +513,15 @@ const TOPIC_TITLES: Record<ContactMessage["topic"], string> = {
   other: "Message",
 };
 
+/**
+ * The address as a mailto: recipient: each side encoded, joined by a literal @ (RFC 6068). The server only accepts
+ * plain addresses, so this is belt and braces against anything that could start a query or add a recipient.
+ */
+function mailbox(address: string): string {
+  const at = address.lastIndexOf("@");
+  return `${encodeURIComponent(address.slice(0, at))}@${encodeURIComponent(address.slice(at + 1))}`;
+}
+
 /** A message from the contact form. Reply by email, then delete it: privacy requests are due within a month. */
 function MessageCard({ item }: { item: ContactMessage }) {
   const fetcher = useFetcher();
@@ -540,7 +549,7 @@ function MessageCard({ item }: { item: ContactMessage }) {
         <p>
           Reply to{" "}
           <a
-            href={`mailto:${encodeURIComponent(item.replyTo)}?subject=${encodeURIComponent("Your message to GeoBenching")}`}
+            href={`mailto:${mailbox(item.replyTo)}?subject=${encodeURIComponent("Your message to GeoBenching")}`}
             className="font-medium text-primary underline underline-offset-2 [overflow-wrap:anywhere]"
           >
             {item.replyTo}
