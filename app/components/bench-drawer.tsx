@@ -448,7 +448,8 @@ export function BenchDrawer({
       <DrawerPopup ref={popupRef} showBar className="mx-auto max-w-lg">
         {benchId && (
           <>
-            <DrawerPanel className="flex flex-col gap-2 pt-7! pb-0!">
+            {/* One scrolling body: separate DrawerPanels each claim full height and split the drawer between them. */}
+            <DrawerPanel className="flex flex-col gap-2 pt-7! pb-4!">
               <div className="relative">
                 {bench ? (
                   <img
@@ -502,79 +503,79 @@ export function BenchDrawer({
                   ))}
                 </div>
               )}
-            </DrawerPanel>
-            <DrawerHeader className="relative pe-16">
-              <DrawerTitle>
-                {bench ? (bench.note ?? "A bench") : "Bench"}
-              </DrawerTitle>
-              <DrawerDescription>
-                {bench ? describeBench(bench) : loadFailed ? "" : "Loading…"}
-              </DrawerDescription>
-              <DrawerClose
-                aria-label="Close"
-                className="absolute end-4 top-4"
-                render={<Button size="icon" variant="ghost" />}
-              >
-                <XIcon />
-              </DrawerClose>
-            </DrawerHeader>
-            {current?.missing && (
-              <DrawerPanel className="py-0!">
-                <Alert variant="warning">
-                  <TriangleAlertIcon />
-                  <AlertDescription>
-                    Reported missing by {current.missingCount} people
-                  </AlertDescription>
-                </Alert>
-              </DrawerPanel>
-            )}
-            {/* Live regions stay mounted while the drawer is open; only their text changes. */}
-            <DrawerPanel
-              className={
-                loadFailed
-                  ? "flex items-center justify-between gap-2 py-0!"
-                  : "sr-only"
-              }
-            >
-              <p className="text-muted-foreground text-sm" role="status">
-                {loadFailed ? "The bench's details could not be loaded." : ""}
-              </p>
-              {loadFailed && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => reload(benchId, opening.current)}
+              <DrawerHeader className="relative mt-2 p-0! pe-12!">
+                <DrawerTitle>
+                  {bench ? (bench.note ?? "A bench") : "Bench"}
+                </DrawerTitle>
+                <DrawerDescription>
+                  {bench ? describeBench(bench) : loadFailed ? "" : "Loading…"}
+                </DrawerDescription>
+                <DrawerClose
+                  aria-label="Close"
+                  className="absolute end-0 -top-2"
+                  render={<Button size="icon" variant="ghost" />}
                 >
-                  Try again
-                </Button>
+                  <XIcon />
+                </DrawerClose>
+              </DrawerHeader>
+              {current?.missing && (
+                <div>
+                  <Alert variant="warning">
+                    <TriangleAlertIcon />
+                    <AlertDescription>
+                      Reported missing by {current.missingCount} people
+                    </AlertDescription>
+                  </Alert>
+                </div>
               )}
-            </DrawerPanel>
-            {visits.length > 0 && (
-              <DrawerPanel className="py-0!">
-                <ul className="flex flex-col gap-2" aria-label="Visits">
-                  {visits.map(({ key, visit }) => (
-                    <li key={key} className="flex items-center gap-2 text-sm">
-                      {visit.photoKey ? (
-                        <img
-                          src={`/photos/${visit.photoKey}/thumb`}
-                          alt=""
-                          className="size-8 shrink-0 rounded-md bg-muted object-cover"
-                        />
-                      ) : (
-                        <span className="size-8 shrink-0" />
-                      )}
-                      <span className="min-w-0 truncate">
-                        {visit.displayName}, {formatMonth(visit.month)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </DrawerPanel>
-            )}
-            <DrawerPanel className={notice ? "py-0!" : "sr-only"}>
-              <p className="text-muted-foreground text-sm" role="status">
-                {notice ?? ""}
-              </p>
+              {/* Live regions stay mounted while the drawer is open; only their text changes. */}
+              <div
+                className={
+                  loadFailed
+                    ? "flex items-center justify-between gap-2"
+                    : "sr-only"
+                }
+              >
+                <p className="text-muted-foreground text-sm" role="status">
+                  {loadFailed ? "The bench's details could not be loaded." : ""}
+                </p>
+                {loadFailed && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => reload(benchId, opening.current)}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </div>
+              {visits.length > 0 && (
+                <div>
+                  <ul className="flex flex-col gap-2" aria-label="Visits">
+                    {visits.map(({ key, visit }) => (
+                      <li key={key} className="flex items-center gap-2 text-sm">
+                        {visit.photoKey ? (
+                          <img
+                            src={`/photos/${visit.photoKey}/thumb`}
+                            alt=""
+                            className="size-8 shrink-0 rounded-md bg-muted object-cover"
+                          />
+                        ) : (
+                          <span className="size-8 shrink-0" />
+                        )}
+                        <span className="min-w-0 truncate">
+                          {visit.displayName}, {formatMonth(visit.month)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className={notice ? undefined : "sr-only"}>
+                <p className="text-muted-foreground text-sm" role="status">
+                  {notice ?? ""}
+                </p>
+              </div>
             </DrawerPanel>
             {user && current?.status === "published" && (
               <DrawerFooter>
