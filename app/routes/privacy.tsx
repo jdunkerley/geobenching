@@ -80,6 +80,15 @@ export default function Privacy() {
             email account, so our email provider also handles your address and
             our correspondence.
           </li>
+          <li>
+            <strong>Contact form send counts.</strong> To limit how many
+            messages one sender can send in a day, we record when each message
+            was sent. If you are signed in, the record is kept against a one-way
+            hash of your Google account identifier, like upload counts; if not,
+            against a shared anonymous count. These records are deleted once
+            they are more than 24 hours old, the next time anyone sends a
+            message or a moderator opens the review queue.
+          </li>
         </ul>
       </Section>
 
@@ -241,7 +250,7 @@ export default function Privacy() {
             is deleted if it is presented again, or when your account is deleted
             or suspended. Otherwise it stays in our database.
           </li>
-          <li>Upload counts: see above.</li>
+          <li>Upload counts and contact form send counts: see above.</li>
           <li>
             Contact messages: until we have dealt with them. Messages more than
             a year old are deleted automatically the next time anyone sends a

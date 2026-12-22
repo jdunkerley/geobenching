@@ -1,5 +1,10 @@
 import { Form, Link, useActionData, useNavigation } from "react-router";
-import { type SendResult, sendMessage } from "~/.server/contact";
+import {
+  ANONYMOUS,
+  type SendResult,
+  senderKeyFor,
+  sendMessage,
+} from "~/.server/contact";
 import { bindings, currentUser, requireSameOrigin } from "~/.server/guard";
 import { readFormCapped } from "~/.server/http";
 import { AppHeader } from "~/components/app-header";
@@ -36,14 +41,17 @@ const TRAP_FIELD = "contact_ref_x7";
 export async function action({ request, context }: Route.ActionArgs) {
   requireSameOrigin(request);
   const env = bindings();
-  // Each sender (by account, or by IP address when signed out; neither is stored) gets a few attempts a minute,
+  // Each sender (by account, or by IP address when signed out; the IP is never stored) gets a few attempts a minute,
   // checked before the body is read.
   // This slows a script down; the daily caps in sendMessage are what keep signed-in senders reachable.
-  // Signed-in senders are limited by account, so people sharing a mobile or office address do not block each other.
+  // Signed-in senders are limited by Google account (its subject key, which survives deleting and recreating the
+  // account), so people sharing a mobile or office address do not block each other.
   const userId = currentUser(context)?.id ?? null;
-  const sender = userId
-    ? `account:${userId}`
-    : `ip:${request.headers.get("CF-Connecting-IP") ?? "unknown"}`;
+  const senderKey = await senderKeyFor(env.DB, userId);
+  const sender =
+    senderKey === ANONYMOUS
+      ? `ip:${request.headers.get("CF-Connecting-IP") ?? "unknown"}`
+      : `account:${senderKey}`;
   if (!(await env.CONTACT_LIMITER.limit({ key: sender })).success) {
     return {
       ok: false as const,
@@ -65,11 +73,15 @@ export async function action({ request, context }: Route.ActionArgs) {
     replyTo: form.get("replyTo"),
     message: form.get("message"),
     userId,
+    senderKey,
   });
   if (result === "sent") return { ok: true as const };
   return {
     ok: false as const,
-    error: result === "busy" && userId ? ACCOUNT_BUSY : FEEDBACK[result],
+    error:
+      result === "busy" && senderKey !== ANONYMOUS
+        ? ACCOUNT_BUSY
+        : FEEDBACK[result],
   };
 }
 

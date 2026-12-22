@@ -8,9 +8,11 @@ import {
 	LIST_LIMIT,
 	listMessages,
 	RETENTION_MS,
+	senderKeyFor,
 	sendMessage
 } from '../app/.server/contact';
 import { deleteAccount } from '../app/.server/lifecycle';
+import { subjectKeyFor } from '../app/.server/subject';
 import { makeUser } from './helpers';
 
 const valid = { topic: 'privacy', replyTo: 'ada@example.com', message: 'Please send me my data.', userId: null };
@@ -184,5 +186,84 @@ describe('contact messages', () => {
 		expect(await deleteMessage(env.DB, row.id)).toBe(true);
 		expect(await deleteMessage(env.DB, row.id)).toBe(false);
 		expect(await stored(replyTo)).toBe(0);
+	});
+
+	it('counts sends, so deleting messages from the inbox does not free any quota', async () => {
+		const now = nextEra();
+		const user = await makeUser();
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `inbox-${now}@example.com`, userId: user.id }, now + i);
+		}
+		const { messages } = await listMessages(env.DB, now + ACCOUNT_DAILY_CAP);
+		for (const message of messages) await deleteMessage(env.DB, message.id);
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `inbox-again-${now}@example.com`, userId: user.id }, now + 100)).toBe('busy');
+	});
+
+	it('charges the sender key it is given, even if the account is deleted after the key was resolved', async () => {
+		const now = nextEra();
+		const user = await makeUser();
+		const senderKey = await senderKeyFor(env.DB, user.id);
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `race-${now}@example.com`, userId: user.id }, now + i);
+		}
+		await deleteAccount(env.DB, env.PHOTOS, user.id);
+		// Without the key, the deleted account would now look anonymous and get through.
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `race-late-${now}@example.com`, userId: user.id, senderKey }, now + 100)).toBe(
+			'busy'
+		);
+	});
+
+	it('keeps counting against a Google account after it is deleted and created again', async () => {
+		const now = nextEra();
+		const first = await makeUser();
+		const googleSub = `sub-${first.id}`;
+		for (let i = 0; i < ACCOUNT_DAILY_CAP; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `cycle-${now}@example.com`, userId: first.id }, now + i);
+		}
+		await deleteAccount(env.DB, env.PHOTOS, first.id);
+		// The same Google account signs up again and gets a new users.id.
+		const againId = crypto.randomUUID();
+		await env.DB.prepare('INSERT INTO users (id, google_sub, display_name, role, banned, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+			.bind(againId, googleSub, 'Again', 'user', now)
+			.run();
+		expect(await sendMessage(env.DB, { ...valid, replyTo: `cycle-again-${now}@example.com`, userId: againId }, now + 100)).toBe('busy');
+		// Its sends stay logged against the Google account and never move into the anonymous count.
+		const logged = await env.DB.prepare('SELECT sender_key, COUNT(*) AS n FROM contact_sends WHERE created_at >= ? GROUP BY sender_key')
+			.bind(now)
+			.all<{ sender_key: string; n: number }>();
+		expect(logged.results).toEqual([{ sender_key: await subjectKeyFor(googleSub), n: ACCOUNT_DAILY_CAP }]);
+	});
+
+	it('pages through messages beyond the first LIST_LIMIT', async () => {
+		const now = nextEra();
+		for (let i = 0; i < LIST_LIMIT + 3; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `pg-${i}-${now}@example.com` }, now + i);
+		}
+		const first = await listMessages(env.DB, now + 100, 0);
+		const second = await listMessages(env.DB, now + 100, 1);
+		expect(first.messages).toHaveLength(LIST_LIMIT);
+		expect(second.messages.map((m) => m.replyTo)).toEqual(
+			[LIST_LIMIT, LIST_LIMIT + 1, LIST_LIMIT + 2].map((i) => `pg-${i}-${now}@example.com`)
+		);
+		expect(second.total).toBe(LIST_LIMIT + 3);
+		// A page past the end, or a huge one, shows the last page rather than nothing or an error.
+		for (const page of [5, 1e18, 1e300, Number.POSITIVE_INFINITY]) {
+			const past = await listMessages(env.DB, now + 100, page);
+			expect(past).toMatchObject({ page: Number.isFinite(page) ? 1 : 0, pages: 2 });
+		}
+		expect((await listMessages(env.DB, now + 100, -3)).page).toBe(0);
+	});
+
+	it('shows the previous page once the last message on the last page is deleted', async () => {
+		const now = nextEra();
+		for (let i = 0; i <= LIST_LIMIT; i++) {
+			await sendMessage(env.DB, { ...valid, replyTo: `last-${i}-${now}@example.com` }, now + i);
+		}
+		const lastPage = await listMessages(env.DB, now + 100, 1);
+		expect(lastPage.messages).toHaveLength(1);
+		await deleteMessage(env.DB, lastPage.messages[0].id);
+		const after = await listMessages(env.DB, now + 100, 1);
+		expect(after).toMatchObject({ page: 0, pages: 1, total: LIST_LIMIT });
+		expect(after.messages).toHaveLength(LIST_LIMIT);
 	});
 });
