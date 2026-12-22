@@ -38,6 +38,8 @@ describe('breaksTextRules', () => {
 			'Jean 04-06-32 08-07-19',
 			'SU 01234 56789',
 			'OS ref SU 05000 80000',
+			'OS grid ref TQ 03821 80264',
+			'In memory of Tom (07.11.34-02.03.20)',
 			'Overlooks the harbour.Net drying racks are still there',
 			'12-03-1923 14-05-2001',
 			'Lovely view.Me and Dad come here',
@@ -93,6 +95,8 @@ describe('breaksTextRules', () => {
 			'06.12.34.56.78',
 			'Call 020 7946 2001',
 			'(0161) 496 2012',
+			'Call +44-20-7946-0018',
+			'Call +44.20.7946.0018',
 			'BenchPics.com'
 		]) {
 			expect(breaksTextRules(text), text).toBe('contactDetails');

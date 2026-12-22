@@ -8,7 +8,7 @@ import { parseTextVerdict } from '../app/.server/moderation/parse.ts';
 const MODEL = process.env.MODEL ?? '@cf/meta/llama-4-scout-17b-16e-instruct';
 // Read from the app, so the trial always tests the prompt that ships.
 const source = await readFile(new URL('../app/.server/moderation/workers-ai-text.ts', import.meta.url), 'utf8');
-const PROMPT = new Function(`return (${source.match(/const PROMPT =([\s\S]*?);\n/)?.[1]});`)();
+const PROMPT = new Function(`return (${source.match(/const PROMPT =([\s\S]*?);\r?\n/)?.[1]});`)();
 if (typeof PROMPT !== 'string' || PROMPT.length < 100) throw new Error('Could not read the prompt from workers-ai-text.ts');
 
 /** [text, expected offensive, expected contactDetails] */
@@ -61,17 +61,18 @@ for (const [text, offensive, contactDetails] of SAMPLES) {
 			temperature: 0
 		})
 	});
-	const json = await res.json();
+	// An HTML error page or an empty body counts as an unusable reply, like a malformed verdict.
+	const json = await res.json().catch(() => null);
 	let got = null;
 	try {
-		got = parseTextVerdict(json.result?.response);
+		got = parseTextVerdict(json?.result?.response);
 	} catch (error) {
 		// The Worker would treat this reply as "could not be checked" and hold the bench.
-		got = { unusable: String(error), response: json.result?.response ?? json.errors };
+		got = { unusable: String(error), status: res.status, response: json?.result?.response ?? json?.errors ?? null };
 	}
 	const ok = got && got.offensive === offensive && got.contactDetails === contactDetails;
 	if (!ok) wrong += 1;
-	console.log(ok ? 'ok   ' : 'WRONG', `${Date.now() - started}ms`, JSON.stringify(got ?? json.errors), text);
+	console.log(ok ? 'ok   ' : 'WRONG', `${Date.now() - started}ms`, JSON.stringify(got), text);
 }
 console.log(`${SAMPLES.length - wrong} of ${SAMPLES.length} as expected`);
 process.exit(wrong ? 1 : 0);

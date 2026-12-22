@@ -70,12 +70,16 @@ const PHONE = /(?:\(\s*)?(?:\+[\s()]*|\b(?=0))\d(?:[\s().-]{0,2}\d){9,}/;
  * Numbers that are not phone numbers, removed before the phone test: plaque dates ("12.03.1923", a pair like
  * "04.06.32-08.07.19") and year ranges ("1914-1918"), and Ordnance Survey grid references ("SU 01234 56789").
  */
+const DAY = '(?:0?[1-9]|[12]\\d|3[01])';
+const MONTH = '(?:0?[1-9]|1[0-2])';
+const YEAR = '(?:1[5-9]|20)\\d\\d';
+/** Only real days, months and years count, and never straight after a +, so "+44-20-7946-0018" stays a phone number. */
 const NOT_PHONES = new RegExp(
 	[
-		/\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b/.source,
-		/\b\d{1,2}([./-])\d{1,2}\1\d{2}\s*[-–]?\s*\d{1,2}\1\d{1,2}\1\d{2}\b/.source,
-		/\b(?:1[5-9]|20)\d\d\s?[-–]\s?(?:1[5-9]|20)\d\d\b/.source,
-		/\b[A-Z]{2}\s?\d{3,5}\s?\d{3,5}\b/.source
+		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\1${YEAR}\\b`,
+		`(?<![+\\d])\\b${DAY}([./-])${MONTH}\\2\\d{2}\\s*[-–]?\\s*${DAY}\\2${MONTH}\\2\\d{2}\\b`,
+		`\\b${YEAR}\\s?[-–]\\s?${YEAR}\\b`,
+		'\\b[A-Z]{2}\\s?\\d{3,5}\\s?\\d{3,5}\\b'
 	].join('|'),
 	'g'
 );
