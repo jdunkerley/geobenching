@@ -434,21 +434,25 @@ export function BenchDrawer({
       ? shown
       : null;
   const mine = current?.myVisit ?? null;
-  // Every visit returned, with or without a photo. Visits have no id, so a key is built from what is shown.
-  const seen = new Map<string, number>();
-  const visits = (current?.visits ?? []).map((visit) => {
-    const base = `${visit.displayName}|${visit.month}|${visit.photoKey ?? ""}`;
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    return { key: `${base}|${n}`, visit };
-  });
 
   return (
     <Drawer open={benchId !== null} onOpenChange={(open) => !open && onClose()}>
       <DrawerPopup ref={popupRef} showBar className="mx-auto max-w-lg">
         {benchId && (
           <>
-            <DrawerPanel className="flex flex-col gap-2 pt-7! pb-0!">
+            {/* A fixed row for the drag bar and Close, outside the scrolling body: Close is always on screen and
+                nothing scrolls underneath either of them. */}
+            <div className="flex h-12 shrink-0 items-start justify-end px-3 pt-2">
+              <DrawerClose
+                aria-label="Close"
+                className="relative z-10"
+                render={<Button size="icon" variant="ghost" />}
+              >
+                <XIcon />
+              </DrawerClose>
+            </div>
+            {/* One scrolling body: separate DrawerPanels each claim full height and split the drawer between them. */}
+            <DrawerPanel className="flex flex-col gap-2 pt-0! pb-4!">
               <div className="relative">
                 {bench ? (
                   <img
@@ -458,7 +462,7 @@ export function BenchDrawer({
                         ? "The bench, taken by a visitor"
                         : (bench.note ?? "A bench")
                     }
-                    className="aspect-4/3 w-full rounded-xl bg-muted object-cover"
+                    className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
                   />
                 ) : (
                   <div className="aspect-4/3 w-full rounded-xl bg-muted" />
@@ -502,37 +506,31 @@ export function BenchDrawer({
                   ))}
                 </div>
               )}
+              <DrawerHeader className="mt-2 p-0!">
+                <DrawerTitle>
+                  {bench ? (bench.note ?? "A bench") : "Bench"}
+                </DrawerTitle>
+                <DrawerDescription>
+                  {bench ? describeBench(bench) : loadFailed ? "" : "Loading…"}
+                </DrawerDescription>
+              </DrawerHeader>
+              {current?.missing && (
+                <div>
+                  <Alert variant="warning">
+                    <TriangleAlertIcon />
+                    <AlertDescription>
+                      Reported missing by {current.missingCount} people
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
             </DrawerPanel>
-            <DrawerHeader className="relative pe-16">
-              <DrawerTitle>
-                {bench ? (bench.note ?? "A bench") : "Bench"}
-              </DrawerTitle>
-              <DrawerDescription>
-                {bench ? describeBench(bench) : loadFailed ? "" : "Loading…"}
-              </DrawerDescription>
-              <DrawerClose
-                aria-label="Close"
-                className="absolute end-4 top-4"
-                render={<Button size="icon" variant="ghost" />}
-              >
-                <XIcon />
-              </DrawerClose>
-            </DrawerHeader>
-            {current?.missing && (
-              <DrawerPanel className="py-0!">
-                <Alert variant="warning">
-                  <TriangleAlertIcon />
-                  <AlertDescription>
-                    Reported missing by {current.missingCount} people
-                  </AlertDescription>
-                </Alert>
-              </DrawerPanel>
-            )}
-            {/* Live regions stay mounted while the drawer is open; only their text changes. */}
-            <DrawerPanel
+            {/* Live regions stay mounted while the drawer is open; only their text changes. They sit outside the
+                scrolling body, above the footer, so they are on screen however far the body is scrolled. */}
+            <div
               className={
                 loadFailed
-                  ? "flex items-center justify-between gap-2 py-0!"
+                  ? "flex items-center justify-between gap-2 px-6 pb-3"
                   : "sr-only"
               }
             >
@@ -548,34 +546,12 @@ export function BenchDrawer({
                   Try again
                 </Button>
               )}
-            </DrawerPanel>
-            {visits.length > 0 && (
-              <DrawerPanel className="py-0!">
-                <ul className="flex flex-col gap-2" aria-label="Visits">
-                  {visits.map(({ key, visit }) => (
-                    <li key={key} className="flex items-center gap-2 text-sm">
-                      {visit.photoKey ? (
-                        <img
-                          src={`/photos/${visit.photoKey}/thumb`}
-                          alt=""
-                          className="size-8 shrink-0 rounded-md bg-muted object-cover"
-                        />
-                      ) : (
-                        <span className="size-8 shrink-0" />
-                      )}
-                      <span className="min-w-0 truncate">
-                        {visit.displayName}, {formatMonth(visit.month)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </DrawerPanel>
-            )}
-            <DrawerPanel className={notice ? "py-0!" : "sr-only"}>
+            </div>
+            <div className={notice ? "px-6 pb-3" : "sr-only"}>
               <p className="text-muted-foreground text-sm" role="status">
                 {notice ?? ""}
               </p>
-            </DrawerPanel>
+            </div>
             {user && current?.status === "published" && (
               <DrawerFooter>
                 <div ref={footerRef} className="flex w-full flex-col gap-3">
@@ -649,7 +625,12 @@ export function BenchDrawer({
                       <ConfirmDialog
                         tone="default"
                         trigger={
-                          <Button variant="ghost" size="sm" disabled={busy}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-sm"
+                            disabled={busy}
+                          >
                             <MapPinOffIcon />
                             Bench missing?
                           </Button>
@@ -664,6 +645,7 @@ export function BenchDrawer({
                       <Button
                         variant="ghost"
                         size="sm"
+                        className="text-sm"
                         onClick={() => setReport("open")}
                       >
                         <FlagIcon />
@@ -838,7 +820,7 @@ function VisitSheet({
             <img
               src={preview}
               alt="The bench as you saw it"
-              className="aspect-4/3 w-full rounded-xl object-cover"
+              className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
             />
           )}
           <div className="flex gap-2">

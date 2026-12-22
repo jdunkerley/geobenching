@@ -89,7 +89,7 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 
 | Route | Access | What it does |
 |---|---|---|
-| `/` | public | Full-screen map of published benches (grey and faded when reported missing); `?bench=<id>` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and the list of visits; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo |
+| `/` | public | Full-screen map of published benches (grey and faded when reported missing); `?bench=<id>` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and how many visits it has; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo |
 | `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
 | `/me` | signed in (suspended users too) | Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account |
 | `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
