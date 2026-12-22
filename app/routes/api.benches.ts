@@ -1,13 +1,12 @@
 import { listPublishedInBox } from "~/.server/benches";
 import { bindings, requireSameOrigin, requireUser } from "~/.server/guard";
-import { parseBbox, parseNumber, readBodyCapped } from "~/.server/input";
+import { readFormCapped } from "~/.server/http";
+import { parseBbox, parseNumber } from "~/.server/input";
 import { getModerator } from "~/.server/moderation";
 import { createBench, LIMITS } from "~/.server/upload";
 import type { Route } from "./+types/api.benches";
 
 const bad = (message: string) => Response.json({ message }, { status: 400 });
-/** Both photos at their limits plus the form fields fit well inside this. */
-const MAX_BODY_BYTES = 2_000_000;
 
 export async function loader({ request }: Route.LoaderArgs) {
   const box = parseBbox(new URL(request.url).searchParams.get("bbox"));
@@ -26,6 +25,9 @@ export async function loader({ request }: Route.LoaderArgs) {
           displayName: b.displayName,
           added: b.added,
           photoKey: b.photoKey,
+          visitCount: b.visitCount,
+          lastVisited: b.lastVisited,
+          missing: b.missing,
         },
       })),
     },
@@ -38,21 +40,8 @@ export async function action({ request, context }: Route.ActionArgs) {
   const user = requireUser(context);
   const env = bindings();
 
-  // Refuse a declared oversized body at once, then cap the bytes actually read: the header may be absent or wrong.
-  const length = Number(request.headers.get("content-length"));
-  if (length > MAX_BODY_BYTES) return bad("The upload is too large.");
-  const body = await readBodyCapped(request.body, MAX_BODY_BYTES);
-  if (!body) return bad("The upload is too large.");
-  let form: FormData;
-  try {
-    form = await new Request(request.url, {
-      method: "POST",
-      headers: { "content-type": request.headers.get("content-type") ?? "" },
-      body,
-    }).formData();
-  } catch {
-    return bad("The upload could not be read.");
-  }
+  const form = await readFormCapped(request);
+  if (form instanceof Response) return form;
   const main = form.get("main");
   const thumb = form.get("thumb");
   if (!(main instanceof File) || !(thumb instanceof File))

@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { type RouterContextProvider, redirectDocument } from 'react-router';
 import { userContext } from './context';
-import { isSameOrigin } from './input';
+import { adminOnly, crossSiteDenial, signedIn } from './http';
 import type { User } from './types';
 
 export type AppEnv = Env & {
@@ -11,8 +11,6 @@ export type AppEnv = Env & {
 };
 
 type Context = Pick<RouterContextProvider, 'get'>;
-
-const deny = (status: number, message: string) => Response.json({ message }, { status });
 
 export function bindings(): AppEnv {
 	return env as AppEnv;
@@ -31,20 +29,18 @@ export function requireSignedIn(context: Context): User {
 }
 
 export function requireUser(context: Context): User {
-	const user = currentUser(context);
-	if (!user) throw deny(401, 'Please sign in.');
-	if (user.banned) throw deny(403, 'This account has been suspended.');
-	return user;
+	const auth = signedIn(currentUser(context));
+	if (auth.denied) throw auth.denied;
+	return auth.user;
 }
 
 export function requireAdmin(context: Context): User {
-	const user = requireUser(context);
-	if (user.role !== 'admin') throw deny(403, 'Admins only.');
-	return user;
+	const auth = adminOnly(currentUser(context));
+	if (auth.denied) throw auth.denied;
+	return auth.user;
 }
 
 export function requireSameOrigin(request: Request): void {
-	if (!isSameOrigin(request.headers.get('origin'), request.url)) {
-		throw deny(403, 'Cross-site request blocked.');
-	}
+	const denied = crossSiteDenial(request);
+	if (denied) throw denied;
 }
