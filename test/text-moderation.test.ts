@@ -18,7 +18,20 @@ describe('breaksTextRules', () => {
 			'Swanky new bench, cocktail bar nearby',
 			'Dick Whittington walked here',
 			'St. Mary’s churchyard, Arsenal fans welcome',
-			'Bench no. 12, installed 2019'
+			'Bench no. 12, installed 2019',
+			'War memorial bench, 1914-1918 1939-1945',
+			'1923-2001\n1925-2010',
+			'Jean 12.03.1923-14.05.2001',
+			'12-03-1923 14-05-2001',
+			'Lovely view.Me and Dad come here',
+			'Quiet spot.Shop and cafe nearby',
+			'Old mill.Site of a battle',
+			'Pricked my finger on the roses here',
+			'Mind the gorse, it pricks',
+			'Thomas Crapper lived nearby',
+			'Looking out over Twatt, Orkney',
+			'A golliwog-free zone since 1990',
+			'Cocktail bar at Pakistan House'
 		]) {
 			expect(breaksTextRules(text), text).toBeNull();
 		}
@@ -32,7 +45,14 @@ describe('breaksTextRules', () => {
 			'motherfuckers sat here',
 			'sh1t view',
 			'w4nker',
-			'bollox? no, BOLLOCKS',
+			'bollox',
+			'BOLLOCKS',
+			'bullshit',
+			'what a shithole',
+			'shite view',
+			'fu​ck',
+			'n1gger',
+			'faggots',
 			'twats',
 			'şhit',
 			'a total dickhead'
@@ -49,7 +69,9 @@ describe('breaksTextRules', () => {
 			'my site is benchpics.co.uk',
 			'call 07700 900123',
 			'ring +44 (0)20 7946 0018',
-			'01632-960-001'
+			'01632-960-001',
+			'see benchpics.me/photos',
+			'Born 1923, call 07700 900123'
 		]) {
 			expect(breaksTextRules(text), text).toBe('contactDetails');
 		}

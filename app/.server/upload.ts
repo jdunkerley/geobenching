@@ -122,11 +122,14 @@ export async function createBench(deps: UploadDeps, user: User, input: UploadInp
 	}
 
 	const imageOutcome = await checkImages(deps.moderator, main.bytes, thumb.bytes);
-	// A note the AI could not check never goes public without a person looking at it. A rejected photo stays rejected.
+	// A note the AI could not check never goes public without a person looking at it, and the reason says so even when
+	// the photo is held too. A rejected photo stays rejected.
 	const outcome =
-		noteCheck === 'unchecked' && imageOutcome.status === 'published'
-			? { status: 'pending' as const, reason: NOTE_UNCHECKED }
-			: imageOutcome;
+		noteCheck !== 'unchecked' || imageOutcome.status === 'rejected'
+			? imageOutcome
+			: imageOutcome.status === 'published'
+				? { status: 'pending' as const, reason: NOTE_UNCHECKED }
+				: { status: imageOutcome.status, reason: [imageOutcome.reason, NOTE_UNCHECKED].filter(Boolean).join(' ') };
 
 	if (outcome.status === 'rejected') {
 		// An unsafe verdict always wins, even over a decision made while the check was running.

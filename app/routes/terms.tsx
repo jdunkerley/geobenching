@@ -86,8 +86,9 @@ export default function Terms() {
 
       <Section title="Moderation and suspension">
         <p>
-          Photos, notes and display names are checked automatically, and may be
-          reviewed by a person. We may decline, hide or remove any content.
+          Photos, notes and display names you choose are checked automatically,
+          and may be reviewed by a person. We may decline, hide or remove any
+          content.
         </p>
         <p>
           We may suspend an account that breaks these terms. A suspended account

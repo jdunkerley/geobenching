@@ -1,9 +1,10 @@
 /**
  * Fixed rules run before the AI check. They catch the obvious cases at no cost, and still apply when the AI is
- * unavailable. Anything subtler (disguised spellings, insults, home addresses) is left to the AI.
+ * unavailable. Anything subtler (disguised spellings, insults, home addresses) is left to the AI. Every rule here
+ * refuses text outright, so a word or pattern belongs here only if it is almost never innocent on a bench map.
  */
 
-/** Strong swear words, written plainly. Each also matches with the endings below, so "fuck" covers "fucking". */
+/** Strong swear words and slurs, written plainly. Each also matches with the endings below, so "fuck" covers "fucking". */
 const STEMS = [
 	'arse',
 	'arsehole',
@@ -12,22 +13,36 @@ const STEMS = [
 	'bellend',
 	'bitch',
 	'bollocks',
+	'bollox',
+	'bullshit',
 	'crap',
 	'cunt',
 	'dickhead',
+	'faggot',
 	'fuck',
+	'kike',
 	'knobhead',
-	'prick',
+	'nigga',
+	'nigger',
+	'paki',
+	'retard',
 	'shit',
+	'shite',
+	'shithole',
 	'slut',
+	'spastic',
 	'tosser',
+	'tranny',
 	'twat',
 	'wank',
+	'wog',
 	'whore'
 ];
 const ENDINGS = ['', 's', 'es', 'ed', 'er', 'ers', 'ing', 'in', 'y', 'head', 'heads', 'face'];
 /** Stems that are never part of an innocent word, so they are found anywhere, as in "motherfucker". */
-const ANYWHERE = ['fuck'];
+const ANYWHERE = ['fuck', 'nigger', 'faggot'];
+/** Innocent words that would otherwise match: a surname, and an Orkney village that collapses to a swear word. */
+const ALLOWED = new Set(['crapper', 'crappers', 'twatt']);
 
 /** Letters repeated for emphasis ("fuuuck") or in the spelling ("bollocks") are read as one. */
 const collapse = (word: string) => word.replace(/(.)\1+/g, '$1');
@@ -36,20 +51,29 @@ const BLOCKED_ANYWHERE = ANYWHERE.map(collapse);
 const LOOKALIKES: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's' };
 
 const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
-const LINK = /\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|net|org|uk|io|co|info|biz|me|ly|app|dev|xyz|online|site|shop|link)\b/i;
+/**
+ * A web address: a scheme, "www.", a domain ending that is not also an English word, or one that is (".me", ".shop")
+ * followed by a path. Word-like endings alone are left to the AI, so "Lovely view.Me and Dad" is not a link.
+ */
+const LINK =
+	/\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|net|org|uk|io|biz|ly|xyz)\b|\b[a-z0-9-]+\.(co|me|info|app|dev|online|site|shop|link)\//i;
 /** Ten or more digits, allowing spaces, dashes, dots and brackets between them: a UK or international phone number. */
 const PHONE = /\d(?:[\s().-]{0,2}\d){9,}/;
+/** Dates and years, as on memorial plaques ("1914-1918 1939-1945", "12.03.1923"), so they never read as a phone number. */
+const DATES = /\b\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})\b|\b(?:1[5-9]|20)\d\d\b/g;
 
 /** Which fixed rule the text breaks, if any. */
 export function breaksTextRules(text: string): 'offensive' | 'contactDetails' | null {
-	const plain = text.normalize('NFKC');
-	if (EMAIL.test(plain) || LINK.test(plain) || PHONE.test(plain)) return 'contactDetails';
+	// Invisible formatting characters (zero-width spaces and joiners) could otherwise split a word in two.
+	const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
+	if (EMAIL.test(plain) || LINK.test(plain) || PHONE.test(plain.replace(DATES, '|'))) return 'contactDetails';
 	const words = plain
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
 		.toLowerCase()
 		.replace(/[013457@$]/g, (c) => LOOKALIKES[c] ?? c)
 		.split(/[^a-z]+/)
+		.filter((w) => !ALLOWED.has(w))
 		.map(collapse);
 	return words.some((w) => BLOCKED.has(w) || BLOCKED_ANYWHERE.some((s) => w.includes(s))) ? 'offensive' : null;
 }

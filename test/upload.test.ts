@@ -253,6 +253,17 @@ describe('createBench', () => {
 		expect(bench.moderationReason).toMatch(/note could not be checked/);
 	});
 
+	it('gives both reasons when the photo is held and the note could not be checked', async () => {
+		const user = await makeUser();
+		const result = await quietly(() =>
+			createBench(deps(new FakeModerator({ ...CLEAN, isBench: false }), new FakeTextChecker(new Error('AI down'))), user, input())
+		);
+		if (result.kind !== 'created') throw new Error(result.message);
+		const bench = (await getBench(env.DB, result.benchId))!;
+		expect(bench.status).toBe('pending');
+		expect(bench.moderationReason).toMatch(/could not see a bench.*note could not be checked/);
+	});
+
 	it('still rejects an unsafe photo when the note could not be checked', async () => {
 		const user = await makeUser();
 		const result = await quietly(() =>
