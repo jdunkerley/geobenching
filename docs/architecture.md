@@ -92,8 +92,9 @@ Only `guard.ts`, `context.ts` and `auth/cookies.ts` import the framework or `clo
 | `/` | public | Full-screen map of published benches (grey and faded when reported missing); `?bench=<id>` opens a bench's drawer (admins can open a gone bench); drawer with the photo, visit photos, who added it and how many visits it has; signed-in users record or remove a visit, add a photo, flag the bench as missing or report it; admins can remove a visit photo |
 | `/add` | signed in | Photo, location pin, optional note; uploads and shows the outcome |
 | `/me` | signed in (suspended users too) | Display name; Added and Visited tabs (bench status, visit month, visit photo status); delete a bench, remove a visit, delete the account |
-| `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban |
-| `/privacy`, `/terms` | public | Privacy policy and terms of use (static pages, linked under the button on the map); written for UK GDPR, contact through GitHub issues |
+| `/admin` | admin | Review queue: held and reported benches (with their published visit photos), held visit photos, benches flagged missing; approve, reject, remove, mark as gone, clear flag, ban; contact messages (reply by email, then delete) |
+| `/privacy`, `/terms` | public | Privacy policy and terms of use (static pages, linked under the button on the map; signed out, the link says signing in accepts the terms); written for UK GDPR |
+| `/contact` | public | Private contact form for privacy requests, complaints and anything else; messages are stored in `contact_messages`, shown and deleted on `/admin`, pruned after a year, capped at 100 a day |
 | `/auth/google`, `/auth/google/callback` | public | OAuth start and finish |
 | `/auth/logout` | POST | Ends the session |
 | `GET /api/benches?bbox=w,s,e,n` | public | GeoJSON of published benches in the box, at most 2,000, with visit count, last visit month and the missing flag |
@@ -117,6 +118,7 @@ erDiagram
   benches ||--o{ visits : receives
   users ||--o{ missing_reports : files
   benches ||--o{ missing_reports : receives
+  users |o--o{ contact_messages : sends
   users { text id PK
           text google_sub UK
           text display_name
@@ -154,11 +156,18 @@ erDiagram
                     text bench_id PK
                     text user_id PK
                     int created_at }
+  contact_messages { text id PK
+                     text topic
+                     text reply_to
+                     text message
+                     text user_id FK
+                     int created_at }
 ```
 
 - Deleting a user removes their sessions, benches, reports, visits and missing reports; deleting a bench removes its reports, visits and missing reports (`ON DELETE CASCADE`).
 - `uploads` and `banned_subjects` deliberately have no link to `users`. They are keyed by a one-way hash of the Google account id so that the upload limit survives deleting a bench or an account, and a ban survives deleting the account. Upload rows are pruned after 24 hours.
-- No email address or profile picture is stored.
+- No email address from Google or profile picture is stored. The only email addresses held are the reply addresses people type into the contact form.
+- `contact_messages.user_id` is set to NULL when the sender deletes their account (`ON DELETE SET NULL`), so a request can still be answered. Messages are deleted by an admin once dealt with, and any older than a year are pruned on the next send.
 - R2 holds `<photo_key>/main.jpg` and `<photo_key>/thumb.jpg` for bench photos, and will hold visit photos the same way once users can upload them (Task 5 of the visits plan). The key is random, fresh per upload, and unrelated to the bench id.
 - Bench status is `pending`, `published`, `rejected` or `gone`. Only an admin sets `gone`, for a bench that is no longer there: it leaves the map but keeps its photos. A visit photo has its own status, `pending`, `published` or `rejected`, typed `ModerationStatus`, which never includes `gone`. A `CHECK` keeps a visit's `photo_key` and `photo_status` consistent: a stored photo is pending or published, and a rejected photo has no key.
 

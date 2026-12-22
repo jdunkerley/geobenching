@@ -7,6 +7,7 @@ export default [
   route("admin", "routes/admin.tsx"),
   route("privacy", "routes/privacy.tsx"),
   route("terms", "routes/terms.tsx"),
+  route("contact", "routes/contact.tsx"),
   route("auth/google", "routes/auth.google.ts"),
   route("auth/google/callback", "routes/auth.google.callback.ts"),
   route("auth/logout", "routes/auth.logout.ts"),

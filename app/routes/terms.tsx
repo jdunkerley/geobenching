@@ -141,7 +141,9 @@ export default function Terms() {
           in the UK, you can also bring a claim in your local courts.
         </p>
         <p>
-          You can contact us through{" "}
+          You can contact us, including to complain, through our{" "}
+          <Link to="/contact">private contact form</Link>. Bug reports are
+          welcome as public issues on{" "}
           <a href={CONTACT_URL}>the GeoBenching GitHub project</a>.
         </p>
       </Section>

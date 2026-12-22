@@ -16,10 +16,11 @@ export default function Privacy() {
           and the choices you have.
         </p>
         <p>
-          To contact us about your data, open an issue on{" "}
-          <a href={CONTACT_URL}>the GeoBenching GitHub project</a>. Issues are
-          public, so do not include personal details in them. Ask for a private
-          way to continue and we will reply.
+          To contact us about your data, or to make a complaint, use our{" "}
+          <Link to="/contact">private contact form</Link>. Only we can read what
+          you send, and we reply by email within one month. You do not need an
+          account. Bug reports and ideas are welcome as public issues on{" "}
+          <a href={CONTACT_URL}>the GeoBenching GitHub project</a>.
         </p>
       </Section>
 
@@ -63,6 +64,11 @@ export default function Privacy() {
             <strong>Technical logs.</strong> Like any website, our hosting
             provider processes your IP address and browser details to serve and
             secure each request. These request logs are kept for a short period.
+          </li>
+          <li>
+            <strong>Messages you send us.</strong> If you use the contact form:
+            what it is about, your message, the email address you give for our
+            reply, and your account if you are signed in.
           </li>
         </ul>
       </Section>
@@ -134,6 +140,11 @@ export default function Privacy() {
             running a safe community service.
           </li>
           <li>
+            <strong>Answering your messages</strong>, including rights requests
+            and complaints. Legal basis: our legal obligations, and our
+            legitimate interest in replying to you.
+          </li>
+          <li>
             <strong>Security and fixing problems</strong> using technical logs.
             Legal basis: legitimate interests.
           </li>
@@ -175,8 +186,8 @@ export default function Privacy() {
             independently under its own privacy policy.
           </li>
           <li>
-            <strong>GitHub</strong> hosts the project. If you contact us by
-            opening an issue there, GitHub's privacy policy applies to what you
+            <strong>GitHub</strong> hosts the project's code. If you open a
+            public issue there, GitHub's privacy policy applies to what you
             post.
           </li>
         </ul>
@@ -204,6 +215,11 @@ export default function Privacy() {
             sign out or delete your account.
           </li>
           <li>Upload counts: see above.</li>
+          <li>
+            Contact messages: until we have dealt with them, and never more than
+            a year. Deleting your account does not delete a message you sent, so
+            that we can still answer it.
+          </li>
           <li>
             Our database keeps restore points for up to 30 days, so deleted
             records can remain in them for up to 30 days.

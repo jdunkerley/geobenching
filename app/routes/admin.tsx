@@ -3,6 +3,7 @@ import {
   CircleCheckIcon,
   EllipsisIcon,
   FlagIcon,
+  MailIcon,
   MapPinOffIcon,
   ShieldAlertIcon,
   Trash2Icon,
@@ -11,6 +12,11 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useFetcher } from "react-router";
+import {
+  type ContactMessage,
+  deleteMessage,
+  listMessages,
+} from "~/.server/contact";
 import { bindings, requireAdmin, requireSameOrigin } from "~/.server/guard";
 import {
   approveBench,
@@ -57,13 +63,15 @@ export function meta() {
 export async function loader({ context }: Route.LoaderArgs) {
   requireAdmin(context);
   const db = bindings().DB;
-  const [queue, heldPhotos, flagged, queuedVisitPhotos] = await Promise.all([
-    listQueue(db),
-    listHeldVisitPhotos(db),
-    listFlaggedBenches(db),
-    listPublishedVisitPhotosOfQueuedBenches(db),
-  ]);
-  return { queue, heldPhotos, flagged, queuedVisitPhotos };
+  const [queue, heldPhotos, flagged, queuedVisitPhotos, messages] =
+    await Promise.all([
+      listQueue(db),
+      listHeldVisitPhotos(db),
+      listFlaggedBenches(db),
+      listPublishedVisitPhotosOfQueuedBenches(db),
+      listMessages(db),
+    ]);
+  return { queue, heldPhotos, flagged, queuedVisitPhotos, messages };
 }
 
 /** Returned when what the admin saw has changed since the page loaded. */
@@ -144,6 +152,13 @@ export async function action({ request, context }: Route.ActionArgs) {
       return (await clearMissingFlags(env.DB, benchId, revision))
         ? { ok: true }
         : stale();
+    case "deleteMessage": {
+      const messageId = text("messageId");
+      if (!messageId) break;
+      // Deleting twice, or from a second tab, is harmless: the message is gone either way.
+      await deleteMessage(env.DB, messageId);
+      return { ok: true };
+    }
   }
   return Response.json(
     { message: "That action could not be carried out." },
@@ -485,9 +500,75 @@ function MissingCard({
   );
 }
 
+const TOPIC_TITLES: Record<ContactMessage["topic"], string> = {
+  privacy: "Privacy request",
+  complaint: "Complaint",
+  other: "Message",
+};
+
+/** A message from the contact form. Reply by email, then delete it: privacy requests are due within a month. */
+function MessageCard({ item }: { item: ContactMessage }) {
+  const fetcher = useFetcher();
+  const message = messageOf(fetcher.data);
+  const received = new Date(item.createdAt).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+  return (
+    <Card>
+      <CardPanel className="flex flex-col gap-2 text-sm">
+        <p className="flex items-center gap-2 font-medium text-base">
+          <MailIcon className="size-4 text-muted-foreground" />
+          {TOPIC_TITLES[item.topic]}
+        </p>
+        <p className="text-muted-foreground">
+          Received {received}
+          {item.accountName
+            ? `, from the account "${item.accountName}"`
+            : ", not signed in"}
+        </p>
+        <p className="wrap-break-word whitespace-pre-wrap">{item.message}</p>
+        <p>
+          Reply to{" "}
+          <a
+            href={`mailto:${item.replyTo}?subject=${encodeURIComponent("Your message to GeoBenching")}`}
+            className="font-medium text-primary underline underline-offset-2 [overflow-wrap:anywhere]"
+          >
+            {item.replyTo}
+          </a>
+        </p>
+      </CardPanel>
+      <ActionMessage message={message} className="text-sm" />
+      <CardFooter>
+        <ConfirmDialog
+          trigger={
+            <Button variant="outline" disabled={fetcher.state !== "idle"}>
+              <Trash2Icon />
+              Delete message
+            </Button>
+          }
+          title="Delete this message?"
+          description="Delete it once you have replied or dealt with it. This cannot be undone."
+          action="Delete message"
+          onConfirm={() =>
+            fetcher.submit(
+              { intent: "deleteMessage", messageId: item.id },
+              { method: "post" },
+            )
+          }
+        />
+      </CardFooter>
+    </Card>
+  );
+}
+
 export default function Admin({ loaderData }: Route.ComponentProps) {
-  const { queue, heldPhotos, flagged, queuedVisitPhotos } = loaderData;
-  const total = queue.length + heldPhotos.length + flagged.length;
+  const { queue, heldPhotos, flagged, queuedVisitPhotos, messages } =
+    loaderData;
+  const total =
+    queue.length + heldPhotos.length + flagged.length + messages.length;
   const [markedGone, setMarkedGone] = useState<string | null>(null);
   // A successful "Mark as gone" removes the card on revalidation. Using the same fetcher key here keeps that
   // fetcher, and its response, after the card unmounts. Only the action's confirmed goneBenchId shows the link:
@@ -551,6 +632,9 @@ export default function Admin({ loaderData }: Route.ComponentProps) {
             item={item}
             onMarkGone={setMarkedGone}
           />
+        ))}
+        {messages.map((item) => (
+          <MessageCard key={item.id} item={item} />
         ))}
       </main>
     </div>
