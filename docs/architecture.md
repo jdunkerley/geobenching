@@ -68,7 +68,9 @@ Each module has one job and takes what it needs (`D1Database`, `R2Bucket`, `Mode
 | `input.ts` | Pure parsing: numbers, bounding boxes, the same-origin comparison, the capped body reader |
 | `jpeg.ts` | JPEG sanitiser: validates structure, keeps only an allowlist of segments, drops all metadata |
 | `photos.ts` | Put, get and delete objects in R2 |
-| `benches.ts` | All bench SQL, including the bounding-box query |
+| `benches.ts` | All bench SQL: the bounding-box query with visit and missing counts, and the bench detail (`getBenchDetail`) |
+| `visits.ts` | All visit SQL: guarded visit writes that clear missing reports in the same batch, removal, stale-guarded photo status updates, lists for a user and for the review queue |
+| `missing.ts` | Missing flags: the guarded flag, the queue revision, revision-guarded "Mark as gone" and "Clear flag", the flagged-bench queue |
 | `subject.ts` | The "subject key": a SHA-256 hash of the Google account id |
 | `ratelimit.ts` | 20 uploads per subject per 24 hours: a slot is reserved in the `uploads` table in one statement before any storage or AI work |
 | `moderation/` | `decide` (verdict to a `ModerationStatus`), `combineVerdicts`, `checkImages` (both images of one upload; used by bench uploads, and by visit photo uploads from Task 3 of the visits plan), `parseVerdict`, the Workers AI moderator, the fake moderator, `getModerator` |

@@ -121,6 +121,7 @@ Spec: `superpowers/specs/2026-12-21-bench-visits-design.md`. Plan: `superpowers/
 | 71 | Published photos are cached for one day instead of one year | A photo that was taken down stayed in browser caches for a year | More photo requests reach the Worker |
 | 72 | Bench status gains `gone`; the outcome of a check has its own type, `ModerationStatus`, so `gone` can never become a photo status | Visit photos reuse the bench moderation code | None |
 | 73 | A bench upload whose bench is marked gone while its check runs is reported as not accepted: "This bench is no longer on the map." | Needs an approval, two flags and an admin decision within one check, but the type must still say something | The add page shows "Photo not accepted" in that case |
+| 74 | A visit clears missing reports in the same batch with a `DELETE` that repeats the visit write's eligibility check; the missing revision is the bench's flag ids in order | Inside one transaction the repeated check is true exactly when the write happened, with no reliance on `changes()`; random flag ids make a cleared-and-reflagged bench look different even with the same count and times | None |
 
 
 ## Outstanding: needs you
