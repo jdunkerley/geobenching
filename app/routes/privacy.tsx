@@ -182,8 +182,9 @@ export default function Privacy() {
           person to review, or rejected. Bench notes, and display names you
           choose on My benches, are checked the same way, and against a list of
           words and patterns, for offensive language and contact details. Text
-          that fails is not saved, and you are asked to change it. If a note
-          cannot be checked, its bench is held for a person to review. If a
+          that fails is not saved, and you are asked to change it. If the
+          automated check is unavailable, a note's bench is held for a person to
+          review, and a display name is saved if it passes the list. If a
           decision affects you, you will see it on your My benches page. A
           moderator can review held photos and remove any content, including
           notes, that breaks the terms. If you think we got it wrong, contact

@@ -50,7 +50,7 @@ const MESSAGES: Record<ModerationStatus, string> = {
 /** Shown when the note breaks the text rules. Nothing has been stored, so the person can reword it and send again. */
 export const NOTE_REFUSED = {
 	offensive: 'Please reword your note. It looks like it contains language we do not allow on the map.',
-	contactDetails: 'Please take out any email address, phone number, link or home address from your note.'
+	contactDetails: 'Please take out any email address, phone number, link, social media handle or home address from your note.'
 } as const;
 const NOTE_UNCHECKED = 'The note could not be checked automatically, so it is waiting for review.';
 

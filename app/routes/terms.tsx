@@ -50,8 +50,8 @@ export default function Terms() {
             notes are family friendly: no swearing, crude language or insults
           </li>
           <li>
-            notes do not include email addresses, phone numbers, links or home
-            addresses
+            notes do not include email addresses, phone numbers, links, social
+            media handles or home addresses
           </li>
         </ul>
       </Section>

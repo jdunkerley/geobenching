@@ -15,6 +15,15 @@ function toObject(raw: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
+function wholeJson(raw: string): unknown {
+	const body = raw
+		.trim()
+		.replace(/^```(?:json)?\s*/i, '')
+		.replace(/\s*```$/, '');
+	if (!body.startsWith('{') || !body.endsWith('}')) throw new Error('Text check reply was not only a JSON object');
+	return JSON.parse(body);
+}
+
 export function parseVerdict(raw: unknown): Verdict {
 	const v = toObject(raw);
 	for (const key of ['isBench', 'unsafe', 'hasPeopleOrPlates'] as const) {
@@ -27,8 +36,12 @@ export function parseVerdict(raw: unknown): Verdict {
 	};
 }
 
+/**
+ * Stricter than parseVerdict: a text reply must be nothing but the JSON object (a code fence around it is allowed). A
+ * reply that explains it cannot judge the text and then shows an example object must not count as a clean verdict.
+ */
 export function parseTextVerdict(raw: unknown): TextVerdict {
-	const v = toObject(raw);
+	const v = toObject(typeof raw === 'string' ? wholeJson(raw) : raw);
 	for (const key of ['offensive', 'contactDetails'] as const) {
 		if (typeof v[key] !== 'boolean') throw new Error(`Text check reply is missing boolean "${key}"`);
 	}

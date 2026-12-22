@@ -22,6 +22,9 @@ describe('breaksTextRules', () => {
 			'War memorial bench, 1914-1918 1939-1945',
 			'1923-2001\n1925-2010',
 			'Jean 12.03.1923-14.05.2001',
+			'In memory of Jean Smith, 12.05.1931-02.03.2020',
+			'Bench at OS grid TQ 30000 80000',
+			'I pricked my finger on a thorn beside this bench',
 			'12-03-1923 14-05-2001',
 			'Lovely view.Me and Dad come here',
 			'Quiet spot.Shop and cafe nearby',
@@ -106,7 +109,7 @@ describe('checkText', () => {
 describe('parseTextVerdict', () => {
 	it('accepts an object or JSON text', () => {
 		expect(parseTextVerdict(CLEAN_TEXT)).toEqual(CLEAN_TEXT);
-		expect(parseTextVerdict(`Sure: ${JSON.stringify({ offensive: true, contactDetails: false })}`)).toEqual({
+		expect(parseTextVerdict(`${JSON.stringify({ offensive: true, contactDetails: false })}`)).toEqual({
 			offensive: true,
 			contactDetails: false
 		});
@@ -116,6 +119,16 @@ describe('parseTextVerdict', () => {
 		expect(() => parseTextVerdict({ offensive: false })).toThrow();
 		expect(() => parseTextVerdict({ offensive: 'no', contactDetails: false })).toThrow();
 		expect(() => parseTextVerdict('no JSON here')).toThrow();
+	});
+
+	it('accepts a reply in a code fence, but not one with prose around the object', () => {
+		expect(parseTextVerdict('```json\n{"offensive": true, "contactDetails": false}\n```')).toEqual({
+			offensive: true,
+			contactDetails: false
+		});
+		expect(() =>
+			parseTextVerdict('I cannot assess this text. An example reply is {"offensive": false, "contactDetails": false}')
+		).toThrow();
 	});
 });
 

@@ -32,7 +32,7 @@ export async function upsertGoogleUser(
 
 const NAME_REFUSED = {
 	offensive: 'Please choose a different display name. It looks like it contains language we do not allow on the map.',
-	contactDetails: 'Display names cannot include an email address, phone number, link or home address.'
+	contactDetails: 'Display names cannot include an email address, phone number, link, social media handle or home address.'
 } as const;
 
 /**
