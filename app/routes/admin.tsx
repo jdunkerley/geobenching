@@ -159,7 +159,7 @@ function PhotoPair({ photoKey, alt }: { photoKey: string; alt: string }) {
         <img
           src={`/photos/${photoKey}/main`}
           alt={alt}
-          className="aspect-4/3 w-full rounded-xl object-cover"
+          className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
         />
       </a>
       <a
@@ -450,7 +450,7 @@ function MissingCard({
         <img
           src={`/photos/${item.photoKey}/main`}
           alt="Bench reported missing"
-          className="aspect-4/3 w-full rounded-xl object-cover"
+          className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
         />
         <p className="font-medium">{item.note ?? "No note"}</p>
         <Alert variant="warning">

@@ -256,7 +256,7 @@ export default function Add() {
               <img
                 src={photoUrl}
                 alt="Your bench"
-                className="aspect-4/3 w-full rounded-xl object-cover"
+                className="aspect-4/3 w-full rounded-xl bg-muted object-contain"
               />
               <Button
                 size="sm"
