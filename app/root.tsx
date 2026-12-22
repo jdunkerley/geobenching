@@ -52,6 +52,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
           name="viewport"
           content="width=device-width, initial-scale=1, viewport-fit=cover"
         />
+        {/* Proves domain ownership to Google for OAuth branding; Google rechecks it, so keep it. */}
+        <meta
+          name="google-site-verification"
+          content="LZEp_910CogEdk_xURhxqAmn-S18E-WqasY9v-8DNG4"
+        />
         <Meta />
         <Links nonce={nonce} />
       </head>
